@@ -1,0 +1,65 @@
+[workspace]
+resolver = "3"
+members = [
+    "asdf-core",
+    "asdf-parser",
+    "asdf-planner",
+    "asdf-executor",
+    "asdf-api",
+    "asdf-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+
+[workspace.dependencies]
+# Internal crates
+asdf-core = { path = "asdf-core" }
+asdf-parser = { path = "asdf-parser" }
+asdf-planner = { path = "asdf-planner" }
+asdf-executor = { path = "asdf-executor" }
+asdf-api = { path = "asdf-api" }
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Graph
+petgraph = "0.7"
+
+# Parser
+pest = "2"
+pest_derive = "2"
+
+# Web
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors"] }
+
+# gRPC
+tonic = "0.13"
+prost = "0.13"
+tonic-build = "0.13"
+
+# HTTP client
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Configuration
+toml = "0.8"
+
+# Testing
+proptest = "1"

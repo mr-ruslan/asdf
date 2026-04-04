@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package asdf.executor;
+
+service Executor {
+    rpc Register(BackendInfo) returns (Ack);
+    rpc Execute(ExecutionRequest) returns (ExecutionResult);
+    rpc StreamExecute(ExecutionRequest) returns (stream ExecutionOutput);
+    rpc Terminate(TaskId) returns (Ack);
+}
+
+message BackendInfo {
+    repeated string schemes = 1;
+    string version = 2;
+    map<string, string> capabilities = 3;
+    map<string, string> config = 4;
+}
+
+message ExecutionRequest {
+    string backend = 1;
+    string uri = 2;
+    CodeSourceType source_type = 3;
+    bytes input_data = 4;
+    map<string, string> env = 5;
+    map<string, string> config = 6;
+}
+
+enum CodeSourceType {
+    REFERENCE = 0;
+    INLINE = 1;
+    FRAGMENT = 2;
+}
+
+message ExecutionResult {
+    bool success = 1;
+    bytes output_data = 2;
+    map<string, string> effects = 3;
+    string error = 4;
+}
+
+message ExecutionOutput {
+    bytes data = 1;
+    bool is_final = 2;
+}
+
+message TaskId {
+    string id = 1;
+}
+
+message Ack {
+    bool ok = 1;
+    string message = 2;
+}
