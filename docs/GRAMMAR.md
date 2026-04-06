@@ -913,6 +913,51 @@ Non-functional requirements can also be set programmatically via API methods.
 
 Values inside modes can use the `@`-syntax for multiline content.
 
+## Preprocessing Pipeline
+
+Before the PEG parser runs, a **preprocessor** scans the raw source and extracts every `@`-syntax inline code block. This step is necessary because block content is arbitrary text that may contain characters (braces, colons, etc.) that would otherwise confuse the grammar.
+
+### What the preprocessor does
+
+For each occurrence of `@ <start_flag> ... <end_flag>` in the source:
+
+1. The `@` marker and following whitespace are consumed.
+2. The start flag immediately after the whitespace is parsed (see delimiter rules below).
+3. The matching end flag is located; everything between the two flags is extracted as the block content.
+4. The entire `@ <start_flag> ... <end_flag>` span is replaced with `@ __inline_<n>`, where `n` is the zero-based index of the block in source order.
+
+`__inline_<n>` is a regular ASDF identifier. The PEG grammar therefore sees `@ identifier` in every position where an inline block appeared.
+
+### Delimiter rules
+
+A *start flag* is the maximal non-whitespace token immediately following `@`. It is split into two parts for end-flag computation — both parts may be empty:
+
+- **`id_part`** — leading `[a-zA-Z0-9_]` characters.
+- **`symbol_seq`** — remaining characters that are not alphanumeric, not `_`, and not whitespace.
+
+The *end flag* is derived from the start flag by:
+
+1. Reversing `symbol_seq`.
+2. Mirroring bracket characters in the reversed sequence: `(↔)`, `[↔]`, `{↔}`, `<↔>`.
+3. Appending `id_part`.
+
+When `symbol_seq` is empty the end flag equals the start flag (heredoc-style).
+
+| Start flag | `id_part` | `symbol_seq` | Reversed+mirrored | End flag |
+|---|---|---|---|---|
+| `{:` | `` | `{:` | `:}` | `:}` |
+| `---` | `` | `---` | `---` | `---` |
+| `name>{:+` | `name` | `>{:+` | `+:}<` | `+:}<name` |
+| `EOF` | `EOF` | `` | `` | `EOF` |
+
+### Placeholder format
+
+Placeholders use the form `__inline_<n>` (double-underscore prefix). This format is a reserved namespace — user code must not define identifiers matching `__inline_*`.
+
+### Inline block lookup
+
+After preprocessing, the caller maps each `__inline_<n>` placeholder back to its extracted `InlineBlock` (content, start flag, end flag) using the index `n`. The PEG parser treats the placeholder as an opaque identifier and delegates content interpretation to the appropriate backend.
+
 ## Formal Grammar (EBNF)
 
 ```ebnf
@@ -1039,7 +1084,6 @@ operation_field  = "in"     , ":" , ref_array
                  | "when"   , ":" , logic_expr
                  | "effect" , ":" , effect_set
                  | "code"   , ":" , code_ref
-                 | "code"   , ":" , identifier , "@" , delimited_block  (* inline code *)
                  | "spec"   , ":" , spec_block ;
 
 ref_array        = "[" , [ ref_item , { sep , ref_item } ] , "]" ;
@@ -1061,14 +1105,14 @@ effect           = qualified_id , "->" , effect_value ;
 effect_value     = status_value | "?" ;              (* ? = indefinite *)
 
 code_ref         = identifier , ":" , string          (* backend:"uri" *)
-                 | identifier , "@" , delimited_block  (* inline @-syntax *)
+                 | identifier , "@" , identifier       (* preprocessed inline block *)
                  | identifier ;                       (* named fragment ref *)
 
 spec_block       = "{" , { spec_entry , [ sep ] } , "}" ;
 spec_entry       = spec_key , ":" , raw_value ;
 spec_key         = identifier , { "." , identifier } ;
 raw_value        = { any_char - ( NEWLINE | sep ) }   (* raw string until end of line *)
-                 | "@" , delimited_block ;            (* multiline @-syntax *)
+                 | "@" , identifier ;                 (* preprocessed inline block *)
 
 (* --- Goals --- *)
 
@@ -1119,15 +1163,18 @@ mode_entry       = spec_key , ":" , raw_value ;
 (* --- Fragments --- *)
 
 fragment_decl    = "fragment" , identifier , "=" , identifier
-                   , "@" , delimited_block ;
+                   , "@" , identifier ;
 
-delimited_block  = start_flag , (* opaque content until matching end_flag *) ;
-start_flag       = [ id_part ] , symbol_seq ;
-end_flag         = mirrored_reversed_symbol_seq , [ id_part ] ;
-id_part          = { letter | digit | "_" } ;
-symbol_seq       = symbol , { symbol } ;
-symbol           = (* any non-alphanumeric, non-underscore, non-digit character *) ;
-                   (* bracket chars are mirrored: ( <-> ), [ <-> ], { <-> }, < <-> > *)
+(* --- Inline block delimiters (handled by preprocessor, not PEG grammar) ---
+   delimited_block  = start_flag , (* opaque content until matching end_flag *) ;
+   start_flag       = non_whitespace_token ;          (* maximal run of non-whitespace chars *)
+   end_flag         = mirrored_reversed_symbol_seq , id_part ;
+   id_part          = { letter | digit | "_" } ;      (* may be empty *)
+   symbol_seq       = { symbol } ;                    (* may be empty; pure-id flag → end=start *)
+   symbol           = (* any non-alphanumeric, non-underscore, non-whitespace character *) ;
+                      (* bracket chars are mirrored: ( <-> ), [ <-> ], { <-> }, < <-> > *)
+   See the "Preprocessing Pipeline" section for the extraction algorithm.
+--- *)
 
 (* --- Lexical --- *)
 
