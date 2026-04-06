@@ -1,0 +1,120 @@
+# Adaptive monitor: temperature polling with goal-driven service recovery.
+# The planner tries a cheap quick restart first; falls back to full reload.
+
+model adaptive_monitor {
+    stream raw_temperature: Float?
+    stream temperature: Float? = raw_temperature |> distinct()
+
+    status monitor_up: Bool = 0
+
+    # --- Temperature ---
+
+    operation poll_temperature {
+        outputs: {raw_temperature}
+        code: python @ {:
+            import random
+            return round(random.uniform(18.0, 35.0), 1)
+        :}
+    }
+
+    operation print_temperature {
+        inputs: {temperature}
+        code: python @ {:
+            (temperature,)
+            print(f"Temperature: {temperature}°C")
+        :}
+    }
+
+    # --- Monitor health ---
+
+    # Status updater: run on timer, updates monitor_up
+    operation check_monitor {
+        effects: {monitor_up -> ?}
+        code: python @ {:
+            import random
+            return random.random() > 0.2
+        :}
+    }
+
+    # Quick restart — cheap, chosen first
+    operation quick_restart {
+        conditions: {monitor_up == 0}
+        effects: {monitor_up -> ?}
+        code: python @ {:
+            print("Attempting quick restart...")
+        :}
+        spec: {
+            cost: 5
+        }
+    }
+
+    # Full reload — expensive, can help if quick_restart failed
+    operation full_reload {
+        conditions: {monitor_up == 0}
+        effects: {monitor_up -> ?}
+        code: python @ {:
+            print("Performing full service reload...")
+        :}
+        spec: {
+            cost: 25
+        }
+    }
+
+    operation notify_down {
+        code: python @ {:
+            print("ALERT: Monitor service is DOWN!")
+        :}
+    }
+
+    # --- Processes ---
+
+    process temperature_polling {
+        loop {
+            run(poll_temperature)
+            delay(5s)
+        }
+    }
+
+    process temperature_printer {
+        on(temperature.ready == 1) {
+            run(print_temperature)
+        }
+    }
+
+    process status_updater {
+        loop {
+            run(check_monitor)
+            delay(30s)
+        }
+    }
+
+    process down_notifier {
+        on(monitor_up == 0) {
+            run(notify_down)
+        }
+    }
+
+    # --- Goal: keep monitor running ---
+
+    goal monitor_running {
+        monitor_up == 1
+    }
+
+    task log_all {
+        run temperature_polling, down_notifier, temperature_printer
+    }
+
+    task doctor {
+        run status_updater
+        want monitor_running
+    }
+
+    task main {
+        doctor
+        log_all
+    }
+
+    task main_no_log {
+        doctor
+    }
+}

@@ -19,8 +19,9 @@ Files use the `.asdf` extension.
 ```
 type stream status operation goal process task model mode
 fragment import as from in
-inputs outputs conditions effects code spec
+in out when effect code spec
 loop on delay run set if else want
+not and or
 true false null
 enum Bool Int Float String Bytes
 ```
@@ -182,8 +183,8 @@ model sensor_system {
     data_processor.b ~ alerts_model.signal
 
     operation process_data {
-        inputs: {main_data}
-        outputs: {data_processor.a}
+        in:  [main_data]
+        out: [data_processor.a]
         code: python:"processing/transform.py"
     }
 
@@ -227,7 +228,7 @@ model main_system {
     status healthy: Bool = 0
 
     operation check {
-        effects: {healthy -> ?}
+        effect: {healthy -> ?}
         code: check_health
     }
 
@@ -275,6 +276,33 @@ A stream has a name, a type, and an optional definition expression. Streams with
 stream raw_readings: SensorReading?          # external, nullable
 stream threshold: Temperature = 100.0        # constant default value
 ```
+
+### Built-in Stream Properties
+
+Every stream exposes two built-in boolean properties, accessible via dot notation. They can be used anywhere a status is expected — in `on()` triggers, `if` conditions, goal constraints, and operation conditions/effects.
+
+| Property | Type | Description |
+|---|---|---|
+| `null` | Bool | `1` when the stream holds no value (is null); `0` when it has a value |
+| `ready` | Bool | `1` while the stream's current value has not yet been consumed by an operation; resets to `0` once consumed. `on()` fires only on the `0 → 1` transition. |
+
+```asdf
+# React whenever a new value arrives
+process printer {
+    on(temperature.ready == 1) {
+        run(print_temperature)
+    }
+}
+
+# Guard: only run when data is present
+process analyzer {
+    on(raw_readings.null == 0) {
+        run(analyze)
+    }
+}
+```
+
+Because `.ready` persists until consumed, there is no need to manually track new-value flags with explicit status variables and `set()` calls.
 
 ### Reactive Combinators
 
@@ -374,11 +402,11 @@ However, statuses that are targets of operation effects should generally *not* b
 
 ```asdf
 operation <name> {
-    inputs:     {<stream_refs>}
-    outputs:    {<stream_refs>}
-    conditions: {<status_conditions>}
-    effects:    {<status_effects>}
-    code:       <code_reference>
+    in:     [<stream_refs>]
+    out:    [<stream_refs>]
+    when:   <status_condition>
+    effect: {<status_effects>}
+    code:   <code_reference>
     spec: {
         <key>: <value>
         ...
@@ -388,50 +416,60 @@ operation <name> {
 
 All fields are optional (defaults to empty / no code / no spec).
 
-### Inputs and Outputs
+### In and Out
 
-References to streams by name:
+Ordered arrays of stream references. Because order matters (positional binding to fragment signatures), arrays are used instead of unordered sets:
 
 ```asdf
-inputs:  {raw_readings}
-outputs: {avg_temperature, processed_readings}
+in:  [raw_readings]
+out: [avg_temperature, processed_readings]
 ```
 
-### Conditions
+#### Status Dereference (`&`)
 
-Status constraints that must hold for the operation to run. The planner checks these before including an operation in a plan.
-
-Conditions support full logical expressions with `&&` (AND), `||` (OR), `in` (union membership), and parentheses:
+Prefixing a name in `out` with `&` routes the operation's output into the named **status's internal datastream** rather than a regular stream variable. This is the idiomatic way to implement probe/check operations that only observe and record a boolean result — no `effect` declaration needed, because the status is updated reactively from the output value.
 
 ```asdf
-# Simple conditions (items are implicitly ANDed)
-conditions: {
-    sensor_online == 1
-    system_healthy != critical
+operation check_host {
+    in:  [host_ip]
+    out: [&host_up]      # writes 1/0 directly into the host_up status
+    code: ping_check
 }
+```
 
-# Using the "in" operator with union
-conditions: {
-    sensor_online == 1
-    system_healthy in <ok, degraded>
-}
+The operation's code must emit a value compatible with the status type (`1`/`0` for `Bool`).
 
-# Complex expressions with grouping
-conditions: {
-    (sensor_online == 1 && data_fresh == 1) || override_mode == 1
-}
+### When
+
+A single boolean condition expression that must hold for the operation to run. The planner checks this before including an operation in a plan. Multiple constraints are combined with `and`, `or`, and `not`:
+
+```asdf
+# Single constraint
+when: sensor_online == 1
+
+# Combined constraints
+when: dest_host_up == 1 and tmp_exist == 1
+
+# Complex expression with grouping
+when: (sensor_online == 1 and data_fresh == 1) or override_mode == 1
+
+# Negation
+when: not sensor_online == 0
+
+# Union membership
+when: system_healthy in <ok, degraded>
 ```
 
 The `in` operator tests whether a status value is a member of a **union**, expressed with angle brackets `<value1, value2, ...>`.
 
 Supported comparison operators: `==`, `!=`, `>`, `<`, `>=`, `<=`, `in`.
 
-### Effects
+### Effect
 
 Status values the operation sets upon successful completion. Effects are what the planner uses to determine which operations can satisfy goals. **Only declare effects on operations intended for goal satisfaction** -- routine operations (polling, logging) should not declare effects, so the planner won't select them as recovery actions.
 
 ```asdf
-effects: {
+effect: {
     sensor_online -> ?     # indefinite: might or might not restore
     system_healthy -> ok   # definite: will set to ok
     data_fresh -> 1        # definite: will set to true (shorthand)
@@ -477,27 +515,74 @@ code: check_online
 
 #### Inline Code (@-syntax)
 
-Embed code directly in the operation using the `@`-syntax with customizable delimiters (the same mechanism used for global fragments):
+Embed code directly in the operation using the `@`-syntax with customizable delimiters (the same mechanism used for global fragments).
+
+Each backend defines its own convention for declaring inputs and returning results within inline code blocks.
+
+For **Python**:
+
+- The **first statement** is an optional **signature tuple** listing input stream names as local variables — the runtime binds each declared `inputs` stream value to the corresponding name. Omit for operations with no inputs.
+- Each input is the direct Python value for its ASDF type: a `Float` stream is a `float`, `String` is `str`, `Bool` is `bool`, record types are objects with attribute access. Optional Python type hints can be added: `(name:float, msg:str)`.
+- Use `return` to produce output. The value must match the output dimension: a single value for one output stream, a tuple (in `outputs` declaration order) for multiple, or `yield` to push values incrementally.
+
+For **sh** (and compatible shell backends):
+
+- The **first line** is an optional **signature** `(VAR1 VAR2 ...)` — uppercase, no commas — listing local variable names in order. The backend binds the declared `inputs` positionally to these names; they do not need to match the ASDF stream names.
+- The script uses `$VAR1` to access the injected values.
+- The script's stdout becomes the output. For multiple outputs, emit lines in `outputs` declaration order.
+- Global fragments use the same convention and are fully self-contained.
 
 ```asdf
-operation quick_check {
-    outputs: {raw_readings}
+# Reusable fragment: positional inputs SRC, DEST_IP, DEST_PATH
+fragment copy_to_server = sh @ {:
+    (SRC DEST_IP DEST_PATH)
+    scp "$SRC" "root@$DEST_IP:$DEST_PATH"
+:}
+
+operation check_host {
+    in:     [host_url]
+    effect: {sensor_online -> ?}
     code: sh @ {:
-        curl -s "$SENSOR_URL/health" | jq '.status'
+        (HOST_URL)
+        curl -sf "$HOST_URL/health" > /dev/null
     :}
 }
 
-operation compute_delta {
-    inputs: {raw_readings}
-    outputs: {delta_stream}
+# Operation in binds positionally to the fragment's (SRC DEST_IP DEST_PATH)
+operation copy_file {
+    in:     [local_path, dest_ip, dest_path]
+    effect: {dest_actual -> 1}
+    code: copy_to_server
+}
+
+operation poll_temperature {
+    out: [temperature]
     code: python @ {:
-        delta = current.value - previous.value
-        emit({"delta": delta, "timestamp": current.timestamp})
+        import random
+        return round(random.uniform(18.0, 35.0), 1)
+    :}
+}
+
+operation scale_temperature {
+    in:  [temperature]
+    out: [fahrenheit]
+    code: python @ {:
+        (temperature,)
+        return temperature * 1.8 + 32
+    :}
+}
+
+operation compare_checksums {
+    in:  [local_checksum, dest_checksum]
+    out: [match]
+    code: python @ {:
+        (local_checksum:str, dest_checksum:str)
+        return local_checksum == dest_checksum
     :}
 }
 ```
 
-When the backend receives inline code via the `@`-syntax, it creates a function on its side and returns a temporary reference using the naming convention `<backend>:<model>_<operation_name>_code_<count>` (e.g., `python:sensor_monitor_compute_delta_code_1`).
+When the backend receives inline code via the `@`-syntax, it creates a function on its side and returns a temporary reference using the naming convention `<backend>:<model>_<operation_name>_code_<count>` (e.g., `python:sensor_monitor_scale_temperature_code_1`).
 
 ### Global Fragments
 
@@ -524,12 +609,13 @@ fragment check_online = sh @ {:
 :}
 
 fragment compute_stats = python @ {:
+    (readings,)
     import statistics
-    values = [r.value for r in inputs]
-    emit({
-        "mean": statistics.mean(values),
-        "stdev": statistics.stdev(values) if len(values) > 1 else 0
-    })
+    values = [r.value for r in readings]
+    return (
+        statistics.mean(values),
+        statistics.stdev(values) if len(values) > 1 else 0,
+    )
 :}
 ```
 
@@ -554,7 +640,7 @@ operation check_sensor {
 }
 
 operation analyze_readings {
-    inputs: {raw_readings}
+    in: [raw_readings]
     code: compute_stats
 }
 ```
@@ -595,10 +681,10 @@ spec: {
 ### Full Example
 
 ```asdf
-# A recovery operation -- declares effects for planner use
+# A recovery operation -- declares effect for planner use
 operation restart_sensor {
-    conditions: {sensor_online == 0}
-    effects: {
+    when:   sensor_online == 0
+    effect: {
         sensor_online -> ?         # might fix the sensor
     }
     code: sh:"sensors/restart.sh"
@@ -608,9 +694,9 @@ operation restart_sensor {
     }
 }
 
-# A routine polling operation -- no effects, not used by planner
+# A routine polling operation -- no effect, not used by planner
 operation poll_sensor {
-    outputs: {raw_readings}
+    out: [raw_readings]
     code: python:"sensors/poll.py"
     spec: {
         cost: 1
@@ -619,8 +705,8 @@ operation poll_sensor {
 
 # A heavy recovery operation -- definite effects, high cost
 operation full_diagnostic {
-    inputs:  {raw_readings}
-    effects: {
+    in:     [raw_readings]
+    effect: {
         system_healthy -> ok
         sensor_online -> 1
         data_fresh -> 1
@@ -702,10 +788,10 @@ process monitor {
 }
 ```
 
-**`on(condition) { ... }`** -- trigger when a condition expression becomes true:
+**`on(condition) { ... }`** -- trigger on the `false → true` transition of a condition expression:
 ```asdf
 process alert_handler {
-    on(alert_message != null) {
+    on(not alert_message.null) {
         run(notify_admin)
     }
 }
@@ -923,7 +1009,7 @@ expr             = literal
                  | string_interp ;
 
 bin_op           = "+" | "-" | "*" | "/" | "%" | ">"  | "<"
-                 | ">=" | "<=" | "==" | "!=" | "&&" | "||" ;
+                 | ">=" | "<=" | "==" | "!=" ;
 
 string_interp    = '"' , { char | "{" , expr , "}" } , '"' ;
 
@@ -948,21 +1034,22 @@ operation_decl   = "operation" , identifier , "{"
                    , { operation_field }
                    , "}" ;
 
-operation_field  = "inputs"     , ":" , ref_set
-                 | "outputs"    , ":" , ref_set
-                 | "conditions" , ":" , condition_set
-                 | "effects"    , ":" , effect_set
-                 | "code"       , ":" , code_ref
-                 | "code"       , ":" , identifier , "@" , delimited_block  (* inline code *)
-                 | "spec"       , ":" , spec_block ;
+operation_field  = "in"     , ":" , ref_array
+                 | "out"    , ":" , ref_array
+                 | "when"   , ":" , logic_expr
+                 | "effect" , ":" , effect_set
+                 | "code"   , ":" , code_ref
+                 | "code"   , ":" , identifier , "@" , delimited_block  (* inline code *)
+                 | "spec"   , ":" , spec_block ;
 
-ref_set          = "{" , [ qualified_id , { sep , qualified_id } ] , "}" ;
+ref_array        = "[" , [ ref_item , { sep , ref_item } ] , "]" ;
+ref_item         = [ "&" ] , qualified_id ;        (* & = status dereference *)
 
-condition_set    = "{" , [ logic_expr , { sep , logic_expr } ] , "}" ;
 logic_expr       = comparison
                  | in_expr
-                 | logic_expr , "&&" , logic_expr
-                 | logic_expr , "||" , logic_expr
+                 | "not" , logic_expr
+                 | logic_expr , "and" , logic_expr
+                 | logic_expr , "or"  , logic_expr
                  | "(" , logic_expr , ")" ;
 comparison       = qualified_id , comparison_op , status_value ;
 comparison_op    = "==" | "!=" | ">" | "<" | ">=" | "<=" ;
@@ -1054,13 +1141,22 @@ digit            = "0"-"9" ;
 ```
 type stream status operation goal process task model mode
 fragment import as from in
-inputs outputs conditions effects code spec
+in out when effect code spec
 loop on delay run set if else want
+not and or
 true false null
 enum Bool Int Float String Bytes
 combineLatest merge zip concat switchMap withLatest
 map filter scan window debounce throttle distinct
 take skip flatMap
+```
+
+### Built-in Stream Property Names
+
+The following identifiers are reserved as built-in properties on every stream and must not be used as stream or status names:
+
+```
+null  ready
 ```
 
 ## Complete Example
@@ -1125,17 +1221,17 @@ model sensor_monitor {
 
     # === Operations ===
 
-    # Routine: polls sensor on schedule, no effects (planner won't use this)
+    # Routine: polls sensor on schedule, no effect (planner won't use this)
     operation poll_sensor {
-        outputs: {raw_readings}
+        out: [raw_readings]
         code: python:"sensors/poll.py"
         spec: { cost: 1 }
     }
 
     # Recovery: attempts to restore sensor (planner can select this)
     operation restart_sensor {
-        conditions: {sensor_online == 0}
-        effects: {
+        when:   sensor_online == 0
+        effect: {
             sensor_online -> ?
         }
         code: sh:"sensors/restart.sh"
@@ -1147,9 +1243,9 @@ model sensor_monitor {
 
     # Recovery: refreshes data by forcing a read (planner can select this)
     operation refresh_data {
-        outputs:    {raw_readings}
-        conditions: {sensor_online == 1}
-        effects: {
+        out:    [raw_readings]
+        when:   sensor_online == 1
+        effect: {
             data_fresh -> ?
         }
         code: python:"sensors/poll.py"
@@ -1161,8 +1257,8 @@ model sensor_monitor {
 
     # Recovery: expensive nuclear option (planner uses as fallback)
     operation full_diagnostic {
-        inputs: {raw_readings}
-        effects: {
+        in:     [raw_readings]
+        effect: {
             system_healthy -> ok
             sensor_online -> 1
             data_fresh -> 1
@@ -1175,10 +1271,10 @@ model sensor_monitor {
         }
     }
 
-    # Routine: sends notification, no effects
+    # Routine: sends notification, no effect
     operation notify_admin {
-        inputs: {alert_message}
-        conditions: {system_healthy != critical}
+        in:   [alert_message]
+        when: system_healthy != critical
         code: python:"alerts/notify.py"
         spec: {
             cost: 5
@@ -1188,8 +1284,8 @@ model sensor_monitor {
 
     # Uses remote code from a Code Base Server
     operation deep_analysis {
-        inputs: {raw_readings}
-        conditions: {sensor_online == 1 && data_fresh == 1}
+        in:   [raw_readings]
+        when: sensor_online == 1 and data_fresh == 1
         code: uri:"https://cbs.example.com/fragments/v1/deep_analysis@1.2"
         spec: {
             cost: 30
@@ -1200,7 +1296,7 @@ model sensor_monitor {
 
     # Uses inline code
     operation quick_health_check {
-        effects: {
+        effect: {
             sensor_online -> ?
         }
         code: sh @ {:
@@ -1245,7 +1341,7 @@ model sensor_monitor {
 
     # React to alerts
     process alert_handler {
-        on(alert_message != null) {
+        on(not alert_message.null) {
             run(notify_admin)
         }
     }
