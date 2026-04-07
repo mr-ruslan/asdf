@@ -10,7 +10,7 @@ model adaptive_monitor {
     # --- Temperature ---
 
     operation poll_temperature {
-        outputs: {raw_temperature}
+        out: [raw_temperature]
         code: python @ {:
             import random
             return round(random.uniform(18.0, 35.0), 1)
@@ -18,7 +18,7 @@ model adaptive_monitor {
     }
 
     operation print_temperature {
-        inputs: {temperature}
+        in: [temperature]
         code: python @ {:
             (temperature,)
             print(f"Temperature: {temperature}°C")
@@ -29,7 +29,9 @@ model adaptive_monitor {
 
     # Status updater: run on timer, updates monitor_up
     operation check_monitor {
-        effects: {monitor_up -> ?}
+        effect: {
+            monitor_up -> ?
+        }
         code: python @ {:
             import random
             return random.random() > 0.2
@@ -38,8 +40,10 @@ model adaptive_monitor {
 
     # Quick restart — cheap, chosen first
     operation quick_restart {
-        conditions: {monitor_up == 0}
-        effects: {monitor_up -> ?}
+        when: monitor_up == 0
+        effect: {
+            monitor_up -> ?
+        }
         code: python @ {:
             print("Attempting quick restart...")
         :}
@@ -50,8 +54,10 @@ model adaptive_monitor {
 
     # Full reload — expensive, can help if quick_restart failed
     operation full_reload {
-        conditions: {monitor_up == 0}
-        effects: {monitor_up -> ?}
+        when: monitor_up == 0
+        effect: {
+            monitor_up -> ?
+        }
         code: python @ {:
             print("Performing full service reload...")
         :}

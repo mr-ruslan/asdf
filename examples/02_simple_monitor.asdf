@@ -5,7 +5,7 @@ model temperature_monitor {
     stream temperature: Float? = raw_temperature |> distinct()
 
     operation poll_temperature {
-        outputs: {raw_temperature}
+        out: [raw_temperature]
         code: python @ {:
             import random
             return round(random.uniform(18.0, 35.0), 1)
@@ -13,7 +13,7 @@ model temperature_monitor {
     }
 
     operation print_temperature {
-        inputs: {temperature}
+        in: [temperature]
         code: python @ {:
             (temperature,)
             print(f"Temperature: {temperature}°C")

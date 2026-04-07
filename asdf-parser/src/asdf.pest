@@ -1,0 +1,260 @@
+// ASDF-Lang grammar — operates on preprocessed source
+// (@-syntax inline blocks already replaced with `@ __inline_N` by the preprocessor)
+
+WHITESPACE = _{ " " | "\t" | "\n" | "\r" }
+COMMENT    = _{ ("#" ~ (!"\n" ~ ANY)*) | ("/*" ~ (!"*/" ~ ANY)* ~ "*/") }
+
+// Identifier continuation character (for keyword-boundary checks)
+ident_tail = _{ ASCII_ALPHANUMERIC | "_" }
+
+// =========================================================
+// Keywords (atomic — boundary check must not skip whitespace)
+// =========================================================
+
+kw_type      = @{ "type"      ~ !ident_tail }
+kw_fragment  = @{ "fragment"  ~ !ident_tail }
+kw_model     = @{ "model"     ~ !ident_tail }
+kw_from      = @{ "from"      ~ !ident_tail }
+kw_import    = @{ "import"    ~ !ident_tail }
+kw_stream    = @{ "stream"    ~ !ident_tail }
+kw_status    = @{ "status"    ~ !ident_tail }
+kw_operation = @{ "operation" ~ !ident_tail }
+kw_in        = @{ "in"        ~ !ident_tail }
+kw_out       = @{ "out"       ~ !ident_tail }
+kw_when      = @{ "when"      ~ !ident_tail }
+kw_effect    = @{ "effect"    ~ !ident_tail }
+kw_code      = @{ "code"      ~ !ident_tail }
+kw_spec      = @{ "spec"      ~ !ident_tail }
+kw_mode      = @{ "mode"      ~ !ident_tail }
+kw_goal      = @{ "goal"      ~ !ident_tail }
+kw_process   = @{ "process"   ~ !ident_tail }
+kw_task      = @{ "task"      ~ !ident_tail }
+kw_run       = @{ "run"       ~ !ident_tail }
+kw_want      = @{ "want"      ~ !ident_tail }
+kw_set       = @{ "set"       ~ !ident_tail }
+kw_if        = @{ "if"        ~ !ident_tail }
+kw_else      = @{ "else"      ~ !ident_tail }
+kw_or        = @{ "or"        ~ !ident_tail }
+kw_and       = @{ "and"       ~ !ident_tail }
+kw_not       = @{ "not"       ~ !ident_tail }
+kw_bool      = @{ "Bool"      ~ !ident_tail }
+kw_enum      = @{ "enum"      ~ !ident_tail }
+
+// =========================================================
+// Top-level
+// =========================================================
+
+program        =  { SOI ~ top_level_decl* ~ EOI }
+top_level_decl =  { type_decl | fragment_decl | model_decl }
+
+// =========================================================
+// Type declarations
+// =========================================================
+
+type_decl  =  { kw_type ~ identifier ~ "=" ~ type_expr }
+
+type_expr  =  { type_atom ~ "?"* }
+type_atom  =  { primitive_type | record_type | list_type | enum_type | identifier }
+
+primitive_type = @{ ("Int" | "Float" | "String" | "Bool" | "Bytes") ~ !ident_tail }
+
+record_type  =  { "{" ~ (field_def ~ ","?)* ~ "}" }
+field_def    =  { identifier ~ ":" ~ type_expr }
+
+list_type    =  { "[" ~ type_expr ~ "]" }
+
+enum_type    =  { kw_enum ~ "(" ~ identifier ~ ("," ~ identifier)* ~ ")" }
+
+// =========================================================
+// Fragments  (post-preprocessing form: `fragment name = backend @ __inline_N`)
+// =========================================================
+
+fragment_decl =  { kw_fragment ~ identifier ~ "=" ~ identifier ~ "@" ~ identifier }
+
+// =========================================================
+// Models
+// =========================================================
+
+model_decl   =  { kw_model ~ identifier ~ (kw_from ~ identifier)? ~ "{" ~ model_member* ~ "}" }
+
+model_member =  {
+    import_decl
+  | stream_decl
+  | status_decl
+  | operation_decl
+  | goal_decl
+  | process_decl
+  | task_decl
+  | mode_decl
+  | model_decl
+  | binding_decl
+}
+
+// =========================================================
+// Imports & bindings
+// =========================================================
+
+import_decl    =  { tilde_import | regular_import }
+regular_import =  { kw_import ~ identifier }
+tilde_import   =  { "~import" ~ identifier }
+
+binding_decl   =  { qualified_id ~ "~" ~ qualified_id }
+
+// =========================================================
+// Streams
+// =========================================================
+
+stream_decl  =  { kw_stream ~ identifier ~ ":" ~ type_expr ~ ("=" ~ stream_expr)? }
+
+stream_expr  =  { stream_atom ~ ("|>" ~ pipe_stage)* }
+stream_atom  =  { combinator_call | function_call | "(" ~ stream_expr ~ ")" | literal | qualified_id }
+
+combinator_call  =  { combinator_name ~ "(" ~ stream_expr ~ ("," ~ stream_expr)* ~ ")" }
+combinator_name  = @{ ("combineLatest" | "merge" | "zip" | "concat" | "switchMap" | "withLatest") ~ !ident_tail }
+
+pipe_stage    =  { function_call }
+function_call =  { identifier ~ "(" ~ (arg ~ ("," ~ arg)*)? ~ ")" }
+
+arg             =  { lambda | field_shorthand | stream_expr }
+field_shorthand =  { "." ~ identifier }
+
+lambda        =  { lambda_params ~ "=>" ~ expr }
+lambda_params =  { "(" ~ (lambda_param ~ ("," ~ lambda_param)*)? ~ ")" | identifier }
+lambda_param  =  { destructure | identifier }
+destructure   =  {
+    "[" ~ identifier ~ ("," ~ identifier)* ~ "]"
+  | "{" ~ identifier ~ ("," ~ identifier)* ~ "}"
+}
+
+// =========================================================
+// Statuses
+// =========================================================
+
+status_decl =  { kw_status ~ identifier ~ ":" ~ status_type ~ ("=" ~ stream_expr)? }
+status_type =  { kw_bool | enum_type | identifier }
+
+// =========================================================
+// Operations
+// =========================================================
+
+operation_decl  =  { kw_operation ~ identifier ~ "{" ~ operation_field* ~ "}" }
+operation_field =  { in_field | out_field | when_field | effect_field | code_field | spec_field }
+
+in_field     =  { kw_in ~ ":" ~ ref_array }
+out_field    =  { kw_out ~ ":" ~ ref_array }
+when_field   =  { kw_when ~ ":" ~ logic_expr }
+effect_field =  { kw_effect ~ ":" ~ effect_set }
+code_field   =  { kw_code ~ ":" ~ code_ref }
+spec_field   =  { kw_spec ~ ":" ~ spec_block }
+
+ref_array    =  { "[" ~ (ref_item ~ ("," ~ ref_item)*)? ~ "]" }
+ref_item     =  { "&"? ~ qualified_id }
+
+effect_set   =  { "{" ~ (effect_entry ~ (","? ~ effect_entry)*)? ~ "}" }
+effect_entry =  { qualified_id ~ "->" ~ effect_value }
+effect_value =  { "?" | status_value }
+
+code_ref         =  { code_backend_uri | code_inline | code_named }
+code_backend_uri =  { identifier ~ ":" ~ string_literal }
+code_inline      =  { identifier ~ "@" ~ identifier }
+code_named       =  { identifier }
+
+// =========================================================
+// Logic expressions
+// =========================================================
+
+logic_expr  =  { logic_or }
+logic_or    =  { logic_and ~ (kw_or ~ logic_and)* }
+logic_and   =  { logic_not ~ (kw_and ~ logic_not)* }
+logic_not   =  { kw_not ~ logic_not | logic_atom }
+logic_atom  =  { "(" ~ logic_expr ~ ")" | in_expr | comparison }
+
+comparison    =  { qualified_id ~ comparison_op ~ status_value }
+comparison_op = @{ ">=" | "<=" | "==" | "!=" | ">" | "<" }
+in_expr       =  { qualified_id ~ kw_in ~ union_type }
+union_type    =  { "<" ~ status_value ~ ("," ~ status_value)* ~ ">" }
+
+status_value  =  { literal | identifier }
+
+// =========================================================
+// Spec & mode blocks  (raw values captured until end of line)
+// =========================================================
+
+spec_block  =  { "{" ~ spec_entry* ~ "}" }
+spec_entry  =  { spec_key ~ ":" ~ raw_value }
+spec_key    =  { identifier ~ ("." ~ identifier)* }
+
+mode_decl   =  { kw_mode ~ identifier ~ "{" ~ mode_entry* ~ "}" }
+mode_entry  =  { spec_key ~ ":" ~ raw_value }
+
+raw_value   =  { raw_inline | raw_string }
+raw_inline  =  { "@" ~ identifier }
+raw_string  = @{ (!(NEWLINE | "}") ~ ANY)+ }
+NEWLINE     = _{ "\n" | "\r\n" | "\r" }
+
+// =========================================================
+// Goals
+// =========================================================
+
+goal_decl   =  { kw_goal ~ identifier ~ "{" ~ logic_expr* ~ "}" }
+
+// =========================================================
+// Processes
+// =========================================================
+
+process_decl =  { kw_process ~ identifier ~ "{" ~ statement* ~ "}" }
+
+statement    =  { if_statement | set_statement | binding_decl | call_statement }
+
+// Generic call: loop {...}, on(cond){...}, run(op), delay(5s), etc.
+call_statement  =  { identifier ~ ("(" ~ call_arg_list? ~ ")")? ~ block? }
+call_arg_list   =  { call_arg ~ ("," ~ call_arg)* }
+call_arg        =  { logic_expr | literal | qualified_id }
+
+set_statement   =  { kw_set ~ "(" ~ qualified_id ~ "," ~ status_value ~ ")" }
+if_statement    =  { kw_if ~ logic_expr ~ block ~ (kw_else ~ block)? }
+block           =  { "{" ~ statement* ~ "}" }
+
+// =========================================================
+// Tasks
+// =========================================================
+
+task_decl      =  { kw_task ~ identifier ~ "{" ~ task_statement* ~ "}" }
+task_statement =  { run_statement | want_statement | task_include }
+run_statement  =  { kw_run ~ identifier ~ ("," ~ identifier)* }
+want_statement =  { kw_want ~ identifier ~ ("," ~ identifier)* }
+task_include   =  { identifier }
+
+// =========================================================
+// Expressions  (used inside lambda bodies)
+// =========================================================
+
+expr       =  { expr_add }
+expr_add   =  { expr_mul ~ (add_op ~ expr_mul)* }
+expr_mul   =  { expr_cmp ~ (mul_op ~ expr_cmp)* }
+expr_cmp   =  { expr_atom ~ (cmp_op ~ expr_atom)? }
+expr_atom  =  { "(" ~ expr ~ ")" | function_call | string_literal | literal | qualified_id }
+
+add_op = @{ "+" | "-" }
+mul_op = @{ "*" | "/" | "%" }
+cmp_op = @{ ">=" | "<=" | "==" | "!=" | ">" | "<" }
+
+// =========================================================
+// Lexical
+// =========================================================
+
+qualified_id   =  { identifier ~ ("." ~ identifier)* }
+identifier     = @{ (ASCII_ALPHA | "_") ~ (ASCII_ALPHANUMERIC | "_")* }
+
+literal        =  { float | integer | string_literal | bool_lit | null_lit | one_lit | zero_lit }
+bool_lit       = @{ ("true" | "false") ~ !ident_tail }
+null_lit       = @{ "null" ~ !ident_tail }
+one_lit        =  { "1" }
+zero_lit       =  { "0" }
+
+// float must be tried before integer to correctly parse `1.5`
+float          = @{ ("+" | "-")? ~ ASCII_DIGIT* ~ "." ~ ASCII_DIGIT+ ~ (("e" | "E") ~ ("+" | "-")? ~ ASCII_DIGIT+)? }
+integer        = @{ ("+" | "-")? ~ ASCII_DIGIT+ ~ suffix? }
+suffix         = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "_")* }
+
+string_literal = @{ "\"" ~ (!"\"" ~ ANY)* ~ "\"" }
