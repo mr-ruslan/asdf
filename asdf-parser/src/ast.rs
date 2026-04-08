@@ -568,6 +568,7 @@ pub enum OperationField {
     Out(Vec<RefItem>),
     When(LogicExpr),
     Effect(Vec<EffectEntry>),
+    OnFailure(Vec<EffectEntry>),
     Code(CodeRef),
     Spec(Vec<SpecEntry>),
 }
@@ -581,6 +582,15 @@ impl FmtAt for OperationField {
             Self::When(expr) => write!(f, "when: {expr}"),
             Self::Effect(entries) => {
                 writeln!(f, "effect: {{")?;
+                for e in entries {
+                    write_indent(f, level + 1)?;
+                    writeln!(f, "{e}")?;
+                }
+                write_indent(f, level)?;
+                write!(f, "}}")
+            }
+            Self::OnFailure(entries) => {
+                writeln!(f, "on_failure: {{")?;
                 for e in entries {
                     write_indent(f, level + 1)?;
                     writeln!(f, "{e}")?;

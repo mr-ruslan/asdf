@@ -168,6 +168,21 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 #cy-tooltip .tt-title { font-weight: 600; margin-bottom: 4px; color: var(--text); }
 #cy-tooltip .tt-row { display: flex; gap: 6px; color: var(--muted); line-height: 1.6; }
 #cy-tooltip .tt-key { color: var(--accent); font-family: var(--mono); font-size: 10px; }
+
+/* Process phase tags */
+.proc-phase { font-family: var(--mono); font-size: 9px; }
+.proc-idle { color: var(--muted); }
+.proc-running { color: var(--green); border-color: var(--green) !important; }
+.proc-waiting { color: var(--amber); border-color: var(--amber) !important; }
+.proc-sleeping { color: var(--accent); border-color: var(--accent) !important; }
+
+/* Output log */
+.log-line { font-family: var(--mono); font-size: 10px; padding: 2px 10px; color: var(--muted); white-space: pre-wrap; word-break: break-all; line-height: 1.5; }
+.log-line:nth-child(odd) { background: rgba(255,255,255,.02); }
+
+/* Stream detail */
+.detail-expr { font-family: var(--mono); font-size: 10px; color: var(--accent); word-break: break-all; }
+.fp-body .tt-key { font-family: var(--mono); font-size: 10px; color: var(--accent); min-width: 40px; }
 </style>
 </head>
 <body>
@@ -227,6 +242,14 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       <div class="fp-header">Tasks <span class="count-badge" id="tasks-badge">0</span></div>
       <div class="fp-body" id="tasks-body"></div>
     </div>
+    <div class="fp" id="fp-output" style="right:16px;bottom:16px;display:none;min-width:220px">
+      <div class="fp-header"><span id="output-title">Output</span><span class="count-badge" id="output-badge">0</span><button onclick="showOpOutput(null)" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:10px;margin-left:4px" title="Show all">all</button></div>
+      <div class="fp-body" id="output-body" style="max-height:160px"></div>
+    </div>
+    <div class="fp" id="fp-stream-detail" style="left:210px;top:16px;min-width:220px;display:none">
+      <div class="fp-header"><span data-stream="">Stream</span><button onclick="document.getElementById('fp-stream-detail').style.display='none'" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:12px;padding:0 2px">✕</button></div>
+      <div class="fp-body"></div>
+    </div>
   </div>
 </main>
 
@@ -258,6 +281,7 @@ const S = {
   ws: null,
   cy: null,
   wsRetry: 0,
+  selectedOpOutput: null, // null = show all; string = show only that op's stdout
 };
 
 // ── API helpers ──────────────────────────────────────────────────────────────
@@ -456,6 +480,59 @@ function updateLiveUI() {
   }
   // Update goal satisfaction in floating panel
   updateGoalPanel();
+  // Update process phases in floating panel
+  if (live.processes) {
+    const body = document.getElementById('procs-body');
+    const entries = Object.entries(live.processes);
+    if (body && entries.length) {
+      body.innerHTML = entries.map(([name, phase]) =>
+        `<div class="fp-row"><span>${name}</span><span class="tag proc-phase proc-${phaseClass(phase)}">${phase}</span></div>`
+      ).join('');
+    }
+  }
+  // Update per-op output node labels
+  if (live.per_op_output && S.cy) {
+    for (const [opName, lines] of Object.entries(live.per_op_output)) {
+      const node = S.cy.$(`#op_output_${cssId(opName)}`);
+      if (node.length) node.data('label', `${opName}\n_output (${lines.length})`);
+    }
+  }
+  // Update output log panel (shows selected op or all)
+  if (live.output_log !== undefined) {
+    const badge = document.getElementById('output-badge');
+    const body = document.getElementById('output-body');
+    const titleEl = document.getElementById('output-title');
+    const selOp = S.selectedOpOutput;
+    const lines = selOp
+      ? (live.per_op_output?.[selOp] ?? [])
+      : live.output_log.map(l => l.replace(/^\[[^\]]+\] /, ''));
+    if (badge) badge.textContent = live.output_log.length;
+    if (body) {
+      if (lines.length === 0) {
+        body.innerHTML = '<div class="fp-empty">No output</div>';
+      } else {
+        const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
+        body.innerHTML = lines.map(l => `<div class="log-line">${escHtml(l)}</div>`).join('');
+        if (atBottom) body.scrollTop = body.scrollHeight;
+      }
+      const fp = document.getElementById('fp-output');
+      if (fp && live.output_log.length > 0) fp.style.display = '';
+    }
+  }
+  // Update stream detail panel if open
+  const detailPanel = document.getElementById('fp-stream-detail');
+  if (detailPanel && detailPanel.style.display !== 'none') {
+    const nameEl = detailPanel.querySelector('.fp-header span:first-child');
+    if (nameEl) {
+      const sName = nameEl.dataset.stream;
+      if (sName) {
+        const s = S.modelDef?.streams?.find(x => x.name === sName);
+        const raw = live.streams?.[sName];
+        const lv = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
+        if (s) showStreamDetail(s, lv);
+      }
+    }
+  }
 }
 
 function isStatusViolatingGoal(statusName, currentVal) {
@@ -491,7 +568,7 @@ function evalCmp(cmp, snap) {
 // ── Render: Floating panels ──────────────────────────────────────────────────
 function renderFloatingPanels() {
   const def = S.modelDef;
-  if (!def) { ['fp-goals','fp-processes','fp-tasks'].forEach(id => document.getElementById(id).style.display = 'none'); return; }
+  if (!def) { ['fp-goals','fp-processes','fp-tasks','fp-output','fp-stream-detail'].forEach(id => document.getElementById(id).style.display = 'none'); return; }
 
   // Goals
   const goalsEl = document.getElementById('goals-body');
@@ -504,8 +581,13 @@ function renderFloatingPanels() {
   // Processes
   const procsEl = document.getElementById('procs-body');
   document.getElementById('procs-badge').textContent = def.processes.length;
+  const liveProcs = S.liveState?.processes || {};
   procsEl.innerHTML = def.processes.length
-    ? def.processes.map(p => `<div class="fp-row"><span>${p}</span></div>`).join('')
+    ? def.processes.map(p => {
+        const phase = liveProcs[p];
+        const phaseTag = phase ? `<span class="tag proc-phase proc-${phaseClass(phase)}">${phase}</span>` : '';
+        return `<div class="fp-row"><span>${p}</span>${phaseTag}</div>`;
+      }).join('')
     : '<div class="fp-empty">No processes</div>';
   document.getElementById('fp-processes').style.display = '';
 
@@ -541,8 +623,61 @@ function condToStr(c) {
   return JSON.stringify(c);
 }
 
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function showOpOutput(opName) {
+  S.selectedOpOutput = opName || null;
+  const fp = document.getElementById('fp-output');
+  const titleEl = document.getElementById('output-title');
+  if (fp) fp.style.display = '';
+  if (titleEl) titleEl.textContent = opName ? `Output — ${opName}` : 'Output';
+  // Re-render immediately from current live state
+  if (S.liveState) {
+    const body = document.getElementById('output-body');
+    const lines = opName
+      ? (S.liveState.per_op_output?.[opName] ?? [])
+      : (S.liveState.output_log || []).map(l => l.replace(/^\[[^\]]+\] /, ''));
+    if (body) {
+      body.innerHTML = lines.length
+        ? lines.map(l => `<div class="log-line">${escHtml(l)}</div>`).join('')
+        : '<div class="fp-empty">No output</div>';
+      body.scrollTop = body.scrollHeight;
+    }
+  }
+}
+
+function showStreamDetail(s, liveValue) {
+  const panel = document.getElementById('fp-stream-detail');
+  if (!panel) return;
+  const header = panel.querySelector('.fp-header span:first-child');
+  if (header) { header.textContent = s.name; header.dataset.stream = s.name; }
+  const body = panel.querySelector('.fp-body');
+  const typeStr = typeof s.ty === 'object' ? JSON.stringify(s.ty) : s.ty;
+  body.innerHTML = `
+    <div class="fp-row"><span class="tt-key">type</span><span>${typeStr}</span></div>
+    ${s.expr ? `<div class="fp-row"><span class="tt-key">expr</span></div><div class="fp-row detail-expr">${escHtml(s.expr)}</div>` : ''}
+    <div class="fp-row"><span class="tt-key">value</span><span class="val-value ${valClass(String(liveValue ?? 'null'))}">${liveValue ?? '—'}</span></div>
+  `;
+  panel.style.display = '';
+}
+
+function phaseClass(phase) {
+  if (!phase || phase === 'Idle') return 'idle';
+  if (phase.startsWith('Running')) return 'running';
+  if (phase.startsWith('Waiting')) return 'waiting';
+  if (phase === 'Sleeping') return 'sleeping';
+  return 'idle';
+}
+
 // ── Render: Graph ────────────────────────────────────────────────────────────
 function cssId(name) { return name.replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
+function extractStreamRefs(expr, streamNames) {
+  const idents = expr.match(/[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+  return [...new Set(idents.filter(id => streamNames.has(id)))];
+}
 
 function buildElements(def, live, mode) {
   const nodes = [], edges = [];
@@ -556,6 +691,11 @@ function buildElements(def, live, mode) {
       const v = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
       nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) }});
     }
+    // Status nodes (shown alongside streams in dataflow mode)
+    for (const s of def.statuses) {
+      const v = snap[s.name] ?? '?';
+      nodes.push({ data: { id: `status_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'status', name: s.name, liveValue: v, violated: false, ty: JSON.stringify(s.ty) }});
+    }
     // Operation nodes + edges
     for (const op of def.operations) {
       nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name }});
@@ -565,6 +705,27 @@ function buildElements(def, live, mode) {
       for (const out of op.outputs) {
         edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' }});
       }
+      // Effect edges to status nodes
+      for (const eff of op.effects) {
+        edges.push({ data: { id: `e_eff_df_${cssId(op.name)}_${cssId(eff.target)}`, source: `op_${cssId(op.name)}`, target: `status_${cssId(eff.target)}`, kind: 'effect', label: eff.values.join('/') }});
+      }
+    }
+    // Stream dependency edges from reactive expressions
+    const streamNames = new Set(def.streams.map(s => s.name));
+    for (const s of def.streams) {
+      if (s.expr) {
+        for (const ref of extractStreamRefs(s.expr, streamNames)) {
+          const eid = `e_dep_${cssId(ref)}_${cssId(s.name)}`;
+          edges.push({ data: { id: eid, source: `stream_${cssId(ref)}`, target: `stream_${cssId(s.name)}`, kind: 'reactive' }});
+        }
+      }
+    }
+    // Per-operation output nodes for stdout capture
+    const codeOps = def.operations.filter(op => op.code !== null && op.code !== undefined);
+    for (const op of codeOps) {
+      const oid = `op_output_${cssId(op.name)}`;
+      nodes.push({ data: { id: oid, label: `${op.name}\n_output`, kind: 'output', name: `${op.name}._output`, opName: op.name }});
+      edges.push({ data: { id: `e_stdout_${cssId(op.name)}`, source: `op_${cssId(op.name)}`, target: oid, kind: 'stdout' }});
     }
   } else {
     // Effects mode: status + operation nodes
@@ -630,7 +791,16 @@ function renderGraph() {
     let html = `<div class="tt-title">${d.name || d.label?.split('\n')[0] || ''}</div>`;
     if (d.kind === 'stream') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
     if (d.kind === 'status') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
-    if (d.kind === 'op') { const op = def.operations.find(o => o.name === d.name); if (op?.condition) html += `<div class="tt-row"><span class="tt-key">when</span><span>${condToStr(op.condition)}</span></div>`; }
+    if (d.kind === 'output') html += `<div class="tt-row"><span class="tt-key">op</span><span>${d.opName || '?'}</span></div><div class="tt-row" style="color:var(--muted);font-size:10px">click to view stdout</div>`;
+    if (d.kind === 'op') {
+      const op = def.operations.find(o => o.name === d.name);
+      if (op) {
+        if (op.inputs.length) html += `<div class="tt-row"><span class="tt-key">in</span><span>${op.inputs.join(' → ')}</span></div>`;
+        if (op.outputs.length) html += `<div class="tt-row"><span class="tt-key">out</span><span>${op.outputs.join(' → ')}</span></div>`;
+        if (op.condition) html += `<div class="tt-row"><span class="tt-key">when</span><span>${condToStr(op.condition)}</span></div>`;
+        if (op.effects.length) html += `<div class="tt-row"><span class="tt-key">sets</span><span>${op.effects.map(e => `${e.target}=${e.values.join('/')}`).join(', ')}</span></div>`;
+      }
+    }
     tooltip.innerHTML = html;
     tooltip.style.display = 'block';
   });
@@ -642,17 +812,31 @@ function renderGraph() {
     tooltip.style.top = `${e.originalEvent.clientY - rect.top + 12}px`;
   });
   S.cy.on('mouseout', 'node', () => { tooltip.style.display = 'none'; });
+  // Click stream node to show detail
+  S.cy.on('tap', 'node[kind="stream"]', e => {
+    const d = e.target.data();
+    const s = def.streams.find(x => x.name === d.name);
+    if (!s) return;
+    showStreamDetail(s, d.liveValue);
+  });
+  S.cy.on('tap', 'node[kind="output"]', e => {
+    const opName = e.target.data('opName');
+    showOpOutput(opName);
+  });
 }
 
 function graphStyle() {
   return [
-    { selector: 'node[kind="stream"]', style: { 'background-color': '#1f3a5f', 'border-color': '#58a6ff', 'border-width': 1.5, 'color': '#c9d1d9', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', width: 110, height: 44, 'padding': '6px' }},
+    { selector: 'node[kind="stream"]', style: { 'background-color': '#1f3a5f', 'border-color': '#58a6ff', 'border-width': 1.5, 'color': '#c9d1d9', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 18, width: 110, height: 36, 'padding': '6px' }},
+    { selector: 'node[kind="output"]', style: { 'background-color': '#1a1130', 'border-color': '#bc8cff', 'border-width': 1.5, 'color': '#d2b5ff', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '80px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 18, width: 90, height: 36, 'padding': '6px' }},
     { selector: 'node[kind="status"]', style: { 'background-color': '#0d2818', 'border-color': '#3fb950', 'border-width': 1.5, 'color': '#c9d1d9', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '90px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'ellipse', width: 90, height: 60, 'padding': '4px' }},
     { selector: 'node[kind="status"][?violated]', style: { 'border-color': '#f85149', 'background-color': '#2d1b1b', 'color': '#f85149' }},
-    { selector: 'node[kind="op"]', style: { 'background-color': '#2b1f08', 'border-color': '#d29922', 'border-width': 1.5, 'color': '#e3b341', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'Inter', sans-serif", 'font-size': 10, 'font-weight': 500, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', width: 120, height: 44, 'padding': '8px' }},
+    { selector: 'node[kind="op"]', style: { 'background-color': '#2b1f08', 'border-color': '#d29922', 'border-width': 1.5, 'color': '#e3b341', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'Inter', sans-serif", 'font-size': 10, 'font-weight': 500, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 3, width: 120, height: 40, 'padding': '8px' }},
     { selector: 'edge[kind="dataflow"]', style: { 'line-color': '#30363d', 'target-arrow-color': '#30363d', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
     { selector: 'edge[kind="effect"]', style: { 'line-color': '#3fb950', 'target-arrow-color': '#3fb950', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5, label: 'data(label)', 'font-size': 9, color: '#8b949e' }},
     { selector: 'edge[kind="condition"]', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
+    { selector: 'edge[kind="reactive"]', style: { 'line-color': '#388bfd', 'target-arrow-color': '#388bfd', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
+    { selector: 'edge[kind="stdout"]', style: { 'line-color': '#6e40c9', 'target-arrow-color': '#6e40c9', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [2,4], width: 1, opacity: 0.4 }},
     { selector: ':selected', style: { 'border-color': '#bc8cff', 'border-width': 2.5 }},
   ];
 }
@@ -765,12 +949,20 @@ async function init() {
   const first = running || S.models[0];
   if (first) selectModel(first.name);
 
-  // Poll model list every 5s to detect start/stop
+  // Poll model list every 5s. Reconnect WS when the current model's running state changes.
   setInterval(async () => {
-    const prev = JSON.stringify(S.models.map(m => ({ name: m.name, running: m.running })));
+    const prevRunning = new Map(S.models.map(m => [m.name, m.running]));
     await loadModels();
-    const curr = JSON.stringify(S.models.map(m => ({ name: m.name, running: m.running })));
-    if (prev !== curr && S.currentModel) renderToolbar();
+    if (!S.currentModel) return;
+    const nowRunning = S.models.find(m => m.name === S.currentModel)?.running ?? false;
+    const wasRunning = prevRunning.get(S.currentModel) ?? false;
+    if (nowRunning !== wasRunning) {
+      // Running state changed — reload model and reconnect WS immediately.
+      selectModel(S.currentModel);
+    } else {
+      renderToolbar();
+      renderSidebar();
+    }
   }, 5000);
 }
 

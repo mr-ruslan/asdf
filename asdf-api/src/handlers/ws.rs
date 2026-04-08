@@ -1,12 +1,13 @@
 //! WebSocket handler — pushes live state snapshots to connected browser clients.
 //!
 //! Each connection independently watches the model's `ChangeEvent` chain and
-//! sends a full snapshot whenever a status changes. Stream values are included
-//! in every snapshot (piggybacked on status changes at no extra cost).
+//! sends a full snapshot whenever a status changes. Stream values, process
+//! phases, and the output log are included in every snapshot.
 
 use std::collections::HashMap;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use tokio::time::{Duration, interval};
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use futures_util::SinkExt;
@@ -29,12 +30,34 @@ struct WsSnapshot {
     model: String,
     statuses: HashMap<String, StatusEntry>,
     streams: HashMap<String, Value>,
+    /// Current phase of each process: name → phase string.
+    processes: HashMap<String, String>,
+    /// Recent stdout lines from all operations (up to 50), tagged `[op] line`.
+    output_log: Vec<String>,
+    /// Stdout lines grouped by operation name (parsed from output_log tags).
+    per_op_output: HashMap<String, Vec<String>>,
 }
 
 #[derive(Serialize)]
 struct StatusEntry {
     value: String,
     ty: Value,
+}
+
+fn parse_per_op_output(lines: &[String]) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for line in lines {
+        if let Some(rest) = line.strip_prefix('[') {
+            if let Some(idx) = rest.find(']') {
+                let op = &rest[..idx];
+                let content = rest[idx + 1..].trim_start_matches(' ');
+                map.entry(op.to_owned()).or_default().push(content.to_owned());
+                continue;
+            }
+        }
+        map.entry("_".to_owned()).or_default().push(line.clone());
+    }
+    map
 }
 
 fn status_type_json(ty: &StatusType) -> Value {
@@ -50,7 +73,9 @@ fn stream_value_json(v: &StreamValue) -> Value {
         StreamValue::Float(f) => serde_json::json!(f),
         StreamValue::Str(s) => serde_json::json!(s),
         StreamValue::Bool(b) => serde_json::json!(b),
-        StreamValue::Bytes(b) => serde_json::json!(b.iter().map(|x| *x as u64).collect::<Vec<_>>()),
+        StreamValue::Bytes(b) => {
+            serde_json::json!(b.iter().map(|x| *x as u64).collect::<Vec<_>>())
+        }
         StreamValue::Record(m) => {
             let map: serde_json::Map<_, _> = m
                 .iter()
@@ -77,7 +102,6 @@ pub async fn ws_handler(
 }
 
 async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
-    // Grab the model instance and its ChangeEvent head before releasing the lock.
     let (instance, mut event_pos) = {
         let interp = state.read().await;
         let Some(inst) = interp.instance(&model_name) else {
@@ -92,7 +116,6 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
 
     let (mut sender, mut receiver) = socket.split();
 
-    // Build and send a snapshot.
     let build_snapshot = || {
         let types = instance.status.node_types();
         let snap = instance.status.snapshot();
@@ -116,20 +139,29 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
             .map(|(k, v)| (k, v.as_ref().map(stream_value_json).unwrap_or(Value::Null)))
             .collect();
 
+        let processes = instance.phase_snapshot();
+        let output_log = instance.output_log_snapshot(50);
+        let per_op_output = parse_per_op_output(&output_log);
+
         WsSnapshot {
             model: model_name.clone(),
             statuses,
             streams,
+            processes,
+            output_log,
+            per_op_output,
         }
     };
 
-    // Send initial snapshot immediately on connect.
     let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
     if sender.send(Message::Text(msg.into())).await.is_err() {
         return;
     }
 
-    // Loop: wait for status change OR client close.
+    // Send a ping every 25 s to keep the connection alive through proxies / browsers.
+    let mut ping_tick = interval(Duration::from_secs(25));
+    ping_tick.tick().await; // consume the immediate first tick
+
     loop {
         tokio::select! {
             new_pos = event_pos.changed() => {
@@ -139,14 +171,20 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
                     break;
                 }
             }
+            _ = ping_tick.tick() => {
+                if sender.send(Message::Ping(vec![].into())).await.is_err() {
+                    break;
+                }
+            }
             msg = receiver.next() => {
                 match msg {
                     None | Some(Ok(Message::Close(_))) => break,
+                    Some(Ok(Message::Pong(_))) => {} // keep-alive reply, ignore
                     Some(Err(e)) => {
                         warn!(error = %e, "WS error");
                         break;
                     }
-                    _ => {} // ignore other client messages
+                    _ => {}
                 }
             }
         }

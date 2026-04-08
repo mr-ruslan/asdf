@@ -24,8 +24,9 @@ kw_out       = @{ "out"       ~ !ident_tail }
 kw_when      = @{ "when"      ~ !ident_tail }
 kw_effect    = @{ "effect"    ~ !ident_tail }
 kw_code      = @{ "code"      ~ !ident_tail }
-kw_spec      = @{ "spec"      ~ !ident_tail }
-kw_mode      = @{ "mode"      ~ !ident_tail }
+kw_spec       = @{ "spec"       ~ !ident_tail }
+kw_on_failure = @{ "on_failure" ~ !ident_tail }
+kw_mode       = @{ "mode"       ~ !ident_tail }
 kw_goal      = @{ "goal"      ~ !ident_tail }
 kw_process   = @{ "process"   ~ !ident_tail }
 kw_task      = @{ "task"      ~ !ident_tail }
@@ -138,14 +139,15 @@ status_type =  { kw_bool | enum_type | identifier }
 // =========================================================
 
 operation_decl  =  { kw_operation ~ identifier ~ "{" ~ operation_field* ~ "}" }
-operation_field =  { in_field | out_field | when_field | effect_field | code_field | spec_field }
+operation_field    =  { in_field | out_field | when_field | effect_field | on_failure_field | code_field | spec_field }
 
-in_field     =  { kw_in ~ ":" ~ ref_array }
-out_field    =  { kw_out ~ ":" ~ ref_array }
-when_field   =  { kw_when ~ ":" ~ logic_expr }
-effect_field =  { kw_effect ~ ":" ~ effect_set }
-code_field   =  { kw_code ~ ":" ~ code_ref }
-spec_field   =  { kw_spec ~ ":" ~ spec_block }
+in_field           =  { kw_in ~ ":" ~ ref_array }
+out_field          =  { kw_out ~ ":" ~ ref_array }
+when_field         =  { kw_when ~ ":" ~ logic_expr }
+effect_field       =  { kw_effect ~ ":" ~ effect_set }
+on_failure_field   =  { kw_on_failure ~ ":" ~ effect_set }
+code_field         =  { kw_code ~ ":" ~ code_ref }
+spec_field         =  { kw_spec ~ ":" ~ spec_block }
 
 ref_array    =  { "[" ~ (ref_item ~ ("," ~ ref_item)*)? ~ "]" }
 ref_item     =  { "&"? ~ qualified_id }

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0e\x65xecutor.proto\x12\rasdf.executor\"\x07\n\x05\x45mpty\"\xe3\x01\n\x0b\x42\x61\x63kendInfo\x12\x18\n\x10protocol_version\x18\x01 \x01(\t\x12\x0f\n\x07schemes\x18\x02 \x03(\t\x12\x17\n\x0fruntime_version\x18\x03 \x01(\t\x12\x17\n\x0fsupported_types\x18\x04 \x03(\t\x12\x42\n\x0c\x63\x61pabilities\x18\x05 \x03(\x0b\x32,.asdf.executor.BackendInfo.CapabilitiesEntry\x1a\x33\n\x11\x43\x61pabilitiesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x0b\n\tNullValue\"0\n\tListValue\x12#\n\x05items\x18\x01 \x03(\x0b\x32\x14.asdf.executor.Value\"\x8a\x01\n\x0bRecordValue\x12\x36\n\x06\x66ields\x18\x01 \x03(\x0b\x32&.asdf.executor.RecordValue.FieldsEntry\x1a\x43\n\x0b\x46ieldsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\")\n\x0b\x43ustomValue\x12\x0c\n\x04type\x18\x01 \x01(\t\x12\x0c\n\x04\x64\x61ta\x18\x02 \x01(\x0c\"\xda\x02\n\x05Value\x12.\n\nnull_value\x18\x01 \x01(\x0b\x32\x18.asdf.executor.NullValueH\x00\x12\x14\n\nbool_value\x18\x02 \x01(\x08H\x00\x12\x13\n\tint_value\x18\x03 \x01(\x03H\x00\x12\x15\n\x0b\x66loat_value\x18\x04 \x01(\x01H\x00\x12\x13\n\tstr_value\x18\x05 \x01(\tH\x00\x12\x15\n\x0b\x62ytes_value\x18\x06 \x01(\x0cH\x00\x12.\n\nlist_value\x18\x07 \x01(\x0b\x32\x18.asdf.executor.ListValueH\x00\x12\x32\n\x0crecord_value\x18\x08 \x01(\x0b\x32\x1a.asdf.executor.RecordValueH\x00\x12\x32\n\x0c\x63ustom_value\x18\t \x01(\x0b\x32\x1a.asdf.executor.CustomValueH\x00\x12\x13\n\tcache_ref\x18\n \x01(\tH\x00\x42\x06\n\x04kind\"\xb8\x03\n\x10\x45xecutionRequest\x12\x12\n\nbackend_id\x18\x01 \x01(\t\x12\x0b\n\x03uri\x18\x02 \x01(\t\x12\x32\n\x0bsource_type\x18\x03 \x01(\x0e\x32\x1d.asdf.executor.CodeSourceType\x12;\n\x06inputs\x18\x04 \x03(\x0b\x32+.asdf.executor.ExecutionRequest.InputsEntry\x12\x35\n\x03\x65nv\x18\x05 \x03(\x0b\x32(.asdf.executor.ExecutionRequest.EnvEntry\x12;\n\x06\x63onfig\x18\x06 \x03(\x0b\x32+.asdf.executor.ExecutionRequest.ConfigEntry\x1a\x43\n\x0bInputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a*\n\x08\x45nvEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a-\n\x0b\x43onfigEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x95\x03\n\x0f\x45xecutionResult\x12\x0f\n\x07success\x18\x01 \x01(\x08\x12<\n\x07outputs\x18\x02 \x03(\x0b\x32+.asdf.executor.ExecutionResult.OutputsEntry\x12<\n\x07\x65\x66\x66\x65\x63ts\x18\x03 \x03(\x0b\x32+.asdf.executor.ExecutionResult.EffectsEntry\x12\r\n\x05\x65rror\x18\x04 \x01(\t\x12?\n\tcache_ids\x18\x05 \x03(\x0b\x32,.asdf.executor.ExecutionResult.CacheIdsEntry\x1a\x44\n\x0cOutputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a.\n\x0c\x45\x66\x66\x65\x63tsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a/\n\rCacheIdsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x99\x02\n\x0f\x45xecutionOutput\x12<\n\x07outputs\x18\x01 \x03(\x0b\x32+.asdf.executor.ExecutionOutput.OutputsEntry\x12\x10\n\x08is_final\x18\x02 \x01(\x08\x12?\n\tcache_ids\x18\x03 \x03(\x0b\x32,.asdf.executor.ExecutionOutput.CacheIdsEntry\x1a\x44\n\x0cOutputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a/\n\rCacheIdsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x14\n\x06TaskId\x12\n\n\x02id\x18\x01 \x01(\t\"\"\n\x03\x41\x63k\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t*9\n\x0e\x43odeSourceType\x12\r\n\tREFERENCE\x10\x00\x12\n\n\x06INLINE\x10\x01\x12\x0c\n\x08\x46RAGMENT\x10\x02\x32\x9f\x02\n\x08\x45xecutor\x12;\n\x07GetInfo\x12\x14.asdf.executor.Empty\x1a\x1a.asdf.executor.BackendInfo\x12J\n\x07\x45xecute\x12\x1f.asdf.executor.ExecutionRequest\x1a\x1e.asdf.executor.ExecutionResult\x12R\n\rStreamExecute\x12\x1f.asdf.executor.ExecutionRequest\x1a\x1e.asdf.executor.ExecutionOutput0\x01\x12\x36\n\tTerminate\x12\x15.asdf.executor.TaskId\x1a\x12.asdf.executor.Ackb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0e\x65xecutor.proto\x12\rasdf.executor\"\x07\n\x05\x45mpty\"\xe3\x01\n\x0b\x42\x61\x63kendInfo\x12\x18\n\x10protocol_version\x18\x01 \x01(\t\x12\x0f\n\x07schemes\x18\x02 \x03(\t\x12\x17\n\x0fruntime_version\x18\x03 \x01(\t\x12\x17\n\x0fsupported_types\x18\x04 \x03(\t\x12\x42\n\x0c\x63\x61pabilities\x18\x05 \x03(\x0b\x32,.asdf.executor.BackendInfo.CapabilitiesEntry\x1a\x33\n\x11\x43\x61pabilitiesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x0b\n\tNullValue\"0\n\tListValue\x12#\n\x05items\x18\x01 \x03(\x0b\x32\x14.asdf.executor.Value\"\x8a\x01\n\x0bRecordValue\x12\x36\n\x06\x66ields\x18\x01 \x03(\x0b\x32&.asdf.executor.RecordValue.FieldsEntry\x1a\x43\n\x0b\x46ieldsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\")\n\x0b\x43ustomValue\x12\x0c\n\x04type\x18\x01 \x01(\t\x12\x0c\n\x04\x64\x61ta\x18\x02 \x01(\x0c\"\xda\x02\n\x05Value\x12.\n\nnull_value\x18\x01 \x01(\x0b\x32\x18.asdf.executor.NullValueH\x00\x12\x14\n\nbool_value\x18\x02 \x01(\x08H\x00\x12\x13\n\tint_value\x18\x03 \x01(\x03H\x00\x12\x15\n\x0b\x66loat_value\x18\x04 \x01(\x01H\x00\x12\x13\n\tstr_value\x18\x05 \x01(\tH\x00\x12\x15\n\x0b\x62ytes_value\x18\x06 \x01(\x0cH\x00\x12.\n\nlist_value\x18\x07 \x01(\x0b\x32\x18.asdf.executor.ListValueH\x00\x12\x32\n\x0crecord_value\x18\x08 \x01(\x0b\x32\x1a.asdf.executor.RecordValueH\x00\x12\x32\n\x0c\x63ustom_value\x18\t \x01(\x0b\x32\x1a.asdf.executor.CustomValueH\x00\x12\x13\n\tcache_ref\x18\n \x01(\tH\x00\x42\x06\n\x04kind\"\xb8\x03\n\x10\x45xecutionRequest\x12\x12\n\nbackend_id\x18\x01 \x01(\t\x12\x0b\n\x03uri\x18\x02 \x01(\t\x12\x32\n\x0bsource_type\x18\x03 \x01(\x0e\x32\x1d.asdf.executor.CodeSourceType\x12;\n\x06inputs\x18\x04 \x03(\x0b\x32+.asdf.executor.ExecutionRequest.InputsEntry\x12\x35\n\x03\x65nv\x18\x05 \x03(\x0b\x32(.asdf.executor.ExecutionRequest.EnvEntry\x12;\n\x06\x63onfig\x18\x06 \x03(\x0b\x32+.asdf.executor.ExecutionRequest.ConfigEntry\x1a\x43\n\x0bInputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a*\n\x08\x45nvEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a-\n\x0b\x43onfigEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\xb6\x03\n\x0f\x45xecutionResult\x12\x0f\n\x07success\x18\x01 \x01(\x08\x12<\n\x07outputs\x18\x02 \x03(\x0b\x32+.asdf.executor.ExecutionResult.OutputsEntry\x12<\n\x07\x65\x66\x66\x65\x63ts\x18\x03 \x03(\x0b\x32+.asdf.executor.ExecutionResult.EffectsEntry\x12\r\n\x05\x65rror\x18\x04 \x01(\t\x12?\n\tcache_ids\x18\x05 \x03(\x0b\x32,.asdf.executor.ExecutionResult.CacheIdsEntry\x12\x0e\n\x06stdout\x18\x06 \x01(\t\x12\x0f\n\x07\x61\x62orted\x18\x07 \x01(\x08\x1a\x44\n\x0cOutputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a.\n\x0c\x45\x66\x66\x65\x63tsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\x1a/\n\rCacheIdsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\xa9\x02\n\x0f\x45xecutionOutput\x12<\n\x07outputs\x18\x01 \x03(\x0b\x32+.asdf.executor.ExecutionOutput.OutputsEntry\x12\x10\n\x08is_final\x18\x02 \x01(\x08\x12?\n\tcache_ids\x18\x03 \x03(\x0b\x32,.asdf.executor.ExecutionOutput.CacheIdsEntry\x12\x0e\n\x06stdout\x18\x04 \x01(\t\x1a\x44\n\x0cOutputsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12#\n\x05value\x18\x02 \x01(\x0b\x32\x14.asdf.executor.Value:\x02\x38\x01\x1a/\n\rCacheIdsEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\t:\x02\x38\x01\"\x14\n\x06TaskId\x12\n\n\x02id\x18\x01 \x01(\t\"\"\n\x03\x41\x63k\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x0f\n\x07message\x18\x02 \x01(\t*9\n\x0e\x43odeSourceType\x12\r\n\tREFERENCE\x10\x00\x12\n\n\x06INLINE\x10\x01\x12\x0c\n\x08\x46RAGMENT\x10\x02\x32\x9f\x02\n\x08\x45xecutor\x12;\n\x07GetInfo\x12\x14.asdf.executor.Empty\x1a\x1a.asdf.executor.BackendInfo\x12J\n\x07\x45xecute\x12\x1f.asdf.executor.ExecutionRequest\x1a\x1e.asdf.executor.ExecutionResult\x12R\n\rStreamExecute\x12\x1f.asdf.executor.ExecutionRequest\x1a\x1e.asdf.executor.ExecutionOutput0\x01\x12\x36\n\tTerminate\x12\x15.asdf.executor.TaskId\x1a\x12.asdf.executor.Ackb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -51,8 +51,8 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_EXECUTIONOUTPUT_OUTPUTSENTRY']._serialized_options = b'8\001'
   _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._loaded_options = None
   _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._serialized_options = b'8\001'
-  _globals['_CODESOURCETYPE']._serialized_start=2061
-  _globals['_CODESOURCETYPE']._serialized_end=2118
+  _globals['_CODESOURCETYPE']._serialized_start=2110
+  _globals['_CODESOURCETYPE']._serialized_end=2167
   _globals['_EMPTY']._serialized_start=33
   _globals['_EMPTY']._serialized_end=40
   _globals['_BACKENDINFO']._serialized_start=43
@@ -80,23 +80,23 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_EXECUTIONREQUEST_CONFIGENTRY']._serialized_start=1264
   _globals['_EXECUTIONREQUEST_CONFIGENTRY']._serialized_end=1309
   _globals['_EXECUTIONRESULT']._serialized_start=1312
-  _globals['_EXECUTIONRESULT']._serialized_end=1717
-  _globals['_EXECUTIONRESULT_OUTPUTSENTRY']._serialized_start=1552
-  _globals['_EXECUTIONRESULT_OUTPUTSENTRY']._serialized_end=1620
-  _globals['_EXECUTIONRESULT_EFFECTSENTRY']._serialized_start=1622
-  _globals['_EXECUTIONRESULT_EFFECTSENTRY']._serialized_end=1668
-  _globals['_EXECUTIONRESULT_CACHEIDSENTRY']._serialized_start=1670
-  _globals['_EXECUTIONRESULT_CACHEIDSENTRY']._serialized_end=1717
-  _globals['_EXECUTIONOUTPUT']._serialized_start=1720
-  _globals['_EXECUTIONOUTPUT']._serialized_end=2001
-  _globals['_EXECUTIONOUTPUT_OUTPUTSENTRY']._serialized_start=1552
-  _globals['_EXECUTIONOUTPUT_OUTPUTSENTRY']._serialized_end=1620
-  _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._serialized_start=1670
-  _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._serialized_end=1717
-  _globals['_TASKID']._serialized_start=2003
-  _globals['_TASKID']._serialized_end=2023
-  _globals['_ACK']._serialized_start=2025
-  _globals['_ACK']._serialized_end=2059
-  _globals['_EXECUTOR']._serialized_start=2121
-  _globals['_EXECUTOR']._serialized_end=2408
+  _globals['_EXECUTIONRESULT']._serialized_end=1750
+  _globals['_EXECUTIONRESULT_OUTPUTSENTRY']._serialized_start=1585
+  _globals['_EXECUTIONRESULT_OUTPUTSENTRY']._serialized_end=1653
+  _globals['_EXECUTIONRESULT_EFFECTSENTRY']._serialized_start=1655
+  _globals['_EXECUTIONRESULT_EFFECTSENTRY']._serialized_end=1701
+  _globals['_EXECUTIONRESULT_CACHEIDSENTRY']._serialized_start=1703
+  _globals['_EXECUTIONRESULT_CACHEIDSENTRY']._serialized_end=1750
+  _globals['_EXECUTIONOUTPUT']._serialized_start=1753
+  _globals['_EXECUTIONOUTPUT']._serialized_end=2050
+  _globals['_EXECUTIONOUTPUT_OUTPUTSENTRY']._serialized_start=1585
+  _globals['_EXECUTIONOUTPUT_OUTPUTSENTRY']._serialized_end=1653
+  _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._serialized_start=1703
+  _globals['_EXECUTIONOUTPUT_CACHEIDSENTRY']._serialized_end=1750
+  _globals['_TASKID']._serialized_start=2052
+  _globals['_TASKID']._serialized_end=2072
+  _globals['_ACK']._serialized_start=2074
+  _globals['_ACK']._serialized_end=2108
+  _globals['_EXECUTOR']._serialized_start=2170
+  _globals['_EXECUTOR']._serialized_end=2457
 # @@protoc_insertion_point(module_scope)

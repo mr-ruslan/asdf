@@ -18,7 +18,8 @@ Usage::
         serve(port=50051)
 """
 
+from .exceptions import Abort
 from .registry import function, registered_names
 from .server import serve
 
-__all__ = ["function", "registered_names", "serve"]
+__all__ = ["Abort", "function", "registered_names", "serve"]

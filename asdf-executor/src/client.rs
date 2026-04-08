@@ -63,6 +63,10 @@ pub struct ExecRequest {
 pub struct ExecResult {
     pub outputs: HashMap<String, Value>,
     pub effects: HashMap<String, String>,
+    pub stdout: String,
+    pub aborted: bool,
+    pub success: bool,
+    pub error: String,
 }
 
 pub struct ExecOutput {
@@ -120,16 +124,18 @@ impl BackendClient {
         let proto_req = build_proto_request(req);
         let resp: ProtoResult = self.inner.execute(proto_req).await?.into_inner();
 
-        if !resp.success {
-            return Err(ExecutorError::Execution(resp.error));
-        }
-
         let outputs = outputs_from_proto(resp.outputs)?;
-        self.cache.absorb(&outputs, &resp.cache_ids);
+        if resp.success || resp.aborted {
+            self.cache.absorb(&outputs, &resp.cache_ids);
+        }
 
         Ok(ExecResult {
             outputs,
             effects: resp.effects,
+            stdout: resp.stdout,
+            aborted: resp.aborted,
+            success: resp.success,
+            error: resp.error,
         })
     }
 

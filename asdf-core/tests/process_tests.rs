@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use asdf_core::process::{Executor, ProcessContext, ProcessDef, ProcessStmt, parse_duration_ms};
+use asdf_core::process::{MockExecutor, ProcessContext, ProcessDef, ProcessPhase, ProcessStmt, parse_duration_ms};
 use asdf_core::scope::Scope;
 use asdf_core::status::{StatusNode, StatusState, StatusType, StatusValue};
 
@@ -66,9 +66,11 @@ fn make_ctx(status: Arc<StatusState>) -> ProcessContext {
     ProcessContext {
         scope: Arc::new(Scope::new(None)),
         status,
-        executor: Executor::Mock,
+        executor: Arc::new(MockExecutor),
         stopped: Arc::new(AtomicBool::new(false)),
         stop_notify: Arc::new(tokio::sync::Notify::new()),
+        output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
+        phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
     }
 }
 
@@ -167,9 +169,11 @@ fn test_process_stops_on_flag() {
         let ctx = ProcessContext {
             scope: Arc::new(Scope::new(None)),
             status: Arc::clone(&status),
-            executor: Executor::Mock,
+            executor: Arc::new(MockExecutor),
             stopped: Arc::clone(&stopped),
             stop_notify: Arc::new(tokio::sync::Notify::new()),
+            output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
+            phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
         };
 
         // Loop with a delay. Stop flag set externally should abort the loop quickly.

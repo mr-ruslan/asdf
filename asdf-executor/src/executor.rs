@@ -47,6 +47,21 @@ impl BackendExecutor {
         source_type: CodeSourceType,
         inputs: HashMap<String, Value>,
     ) -> Result<HashMap<String, Value>, ExecutorError> {
+        let (outputs, _stdout, _aborted, _error) =
+            self.execute_full(scheme, uri, source_type, inputs).await?;
+        Ok(outputs)
+    }
+
+    /// Like `execute` but also returns stdout, aborted flag, and error string.
+    ///
+    /// Returns `Ok((outputs, stdout, aborted, error))`.
+    pub async fn execute_full(
+        &mut self,
+        scheme: &str,
+        uri: &str,
+        source_type: CodeSourceType,
+        inputs: HashMap<String, Value>,
+    ) -> Result<(HashMap<String, Value>, String, bool, Option<String>), ExecutorError> {
         let client = self
             .registry
             .get_mut(scheme)
@@ -64,7 +79,12 @@ impl BackendExecutor {
         };
 
         let result = client.execute(req).await?;
-        Ok(result.outputs)
+        let error = if !result.success && !result.aborted {
+            Some(result.error.clone())
+        } else {
+            None
+        };
+        Ok((result.outputs, result.stdout, result.aborted, error))
     }
 
     /// Execute a generator function, streaming intermediate yields via `on_output`.

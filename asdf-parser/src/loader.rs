@@ -228,6 +228,8 @@ fn build_operation(
     let mut code: Option<CodeRef> = None;
     let mut spec: HashMap<String, String> = HashMap::new();
 
+    let mut on_failure: Vec<EffectEntry> = Vec::new();
+
     for field in &decl.fields {
         match field {
             OperationField::In(refs) => {
@@ -239,13 +241,14 @@ fn build_operation(
             OperationField::When(expr) => {
                 condition = Some(build_cond_expr(expr)?);
             }
-            OperationField::Effect(entries) => {
+            OperationField::Effect(entries) | OperationField::OnFailure(entries) => {
+                let is_failure = matches!(field, OperationField::OnFailure(_));
+                let mut built: Vec<EffectEntry> = Vec::new();
                 for e in entries {
                     let target = e.target.parts.clone();
                     let target_name = e.target.parts.join(".");
                     let possible_values = match &e.value {
                         EffectValue::Indefinite => {
-                            // All possible values for the target status type.
                             if let Some(ty) = status_types.get(&target_name) {
                                 ty.all_values()
                             } else {
@@ -255,10 +258,15 @@ fn build_operation(
                         }
                         EffectValue::Value(v) => vec![build_status_value(v)],
                     };
-                    effects.push(EffectEntry {
+                    built.push(EffectEntry {
                         target,
                         possible_values,
                     });
+                }
+                if is_failure {
+                    on_failure.extend(built);
+                } else {
+                    effects.extend(built);
                 }
             }
             OperationField::Code(c) => {
@@ -278,6 +286,7 @@ fn build_operation(
         outputs,
         condition,
         effects,
+        on_failure,
         code,
         spec,
     })

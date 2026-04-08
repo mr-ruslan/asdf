@@ -138,6 +138,11 @@ message ExecutionResult {
     // ASDF may use these as cache_ref inputs on subsequent calls to the same
     // backend, avoiding re-serialisation of large or complex values.
     map<string, string> cache_ids = 5;
+    // Text written to stdout/stderr during execution (may be empty).
+    string stdout = 6;
+    // True when the operation raised Abort — the runtime applies on_failure
+    // effects and the planner seeks an alternative path.
+    bool aborted = 7;
 }
 
 // One message per yield (is_final=false) or return (is_final=true).
@@ -148,6 +153,8 @@ message ExecutionOutput {
     bool is_final = 2;
     // Cache IDs for the final outputs. Only populated when is_final=true.
     map<string, string> cache_ids = 3;
+    // Text written to stdout/stderr during this chunk's execution.
+    string stdout = 4;
 }
 
 // ---------------------------------------------------------------------------

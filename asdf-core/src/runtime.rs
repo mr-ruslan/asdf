@@ -16,11 +16,11 @@
 //! 3. After all processes and goal monitors are spawned, the interpreter is in
 //!    REPL / server mode — external code can read/write status and streams.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
@@ -28,7 +28,9 @@ use crate::error::RuntimeError;
 use crate::import::{eager_import_order, resolve_inheritance};
 use crate::model::{ModelDef, QPath};
 use crate::operation::OperationDef;
-use crate::process::{Executor, ProcessContext, execute_process};
+use crate::process::{
+    ExecutorInterface, MockExecutor, ProcessContext, ProcessPhase, execute_process,
+};
 use crate::scope::{Scope, ScopeItem};
 use crate::status::{StatusNode, StatusRef, StatusState, StatusValue};
 use crate::stream::{StreamNode, StreamRef, StreamValue};
@@ -60,6 +62,10 @@ pub struct ModelInstance {
     stopped: Arc<AtomicBool>,
     /// Notified when `stopped` is set — wakes tasks blocked on event awaits.
     stop_notify: Arc<Notify>,
+    /// Accumulated stdout lines from all operations (capped at 200).
+    pub output_log: Arc<Mutex<VecDeque<String>>>,
+    /// Live process phase receivers keyed by process name.
+    pub process_phases: HashMap<String, watch::Receiver<ProcessPhase>>,
     _process_handles: Vec<JoinHandle<()>>,
     _goal_handles: Vec<JoinHandle<()>>,
 }
@@ -102,6 +108,24 @@ impl ModelInstance {
             .map(|k| (k.clone(), self.get_stream(k)))
             .collect()
     }
+
+    /// Snapshot of current process phases (name → phase string).
+    pub fn phase_snapshot(&self) -> HashMap<String, String> {
+        self.process_phases
+            .iter()
+            .map(|(name, rx)| (name.clone(), rx.borrow().as_str()))
+            .collect()
+    }
+
+    /// Copy the output log into a Vec (most recent lines, up to `limit`).
+    pub fn output_log_snapshot(&self, limit: usize) -> Vec<String> {
+        // Try non-blocking; fall back to empty on contention.
+        if let Ok(log) = self.output_log.try_lock() {
+            log.iter().rev().take(limit).rev().cloned().collect()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 impl std::fmt::Debug for ModelInstance {
@@ -129,7 +153,7 @@ pub struct Interpreter {
     /// Root scope. Parent of all model-level scopes.
     global_scope: Arc<Scope>,
     planner: Arc<dyn PlannerInterface>,
-    executor: Executor,
+    executor: Arc<dyn ExecutorInterface>,
 }
 
 impl Interpreter {
@@ -140,13 +164,22 @@ impl Interpreter {
         definitions: HashMap<String, ModelDef>,
         planner: Arc<dyn PlannerInterface>,
     ) -> Result<Self, RuntimeError> {
+        Self::with_executor(definitions, planner, Arc::new(MockExecutor))
+    }
+
+    /// Create an interpreter with a custom executor (e.g. a real gRPC backend).
+    pub fn with_executor(
+        definitions: HashMap<String, ModelDef>,
+        planner: Arc<dyn PlannerInterface>,
+        executor: Arc<dyn ExecutorInterface>,
+    ) -> Result<Self, RuntimeError> {
         let definitions = resolve_inheritance(definitions)?;
         Ok(Self {
             definitions,
             instances: HashMap::new(),
             global_scope: Arc::new(Scope::new(None)),
             planner,
-            executor: Executor::Mock,
+            executor,
         })
     }
 
@@ -155,16 +188,11 @@ impl Interpreter {
     // -----------------------------------------------------------------------
 
     /// Instantiate a model (and its eager imports), then activate the named task.
-    ///
-    /// Imported model scopes are inserted into the importing model's scope under
-    /// their model name, mirroring Python's `import foo` putting `foo` into the
-    /// current namespace.
     pub async fn start(
         &mut self,
         model_name: &str,
         task_name: &str,
     ) -> Result<Arc<ModelInstance>, RuntimeError> {
-        // Determine instantiation order (imports before consumers).
         let mut order = Vec::new();
         eager_import_order(
             model_name,
@@ -173,7 +201,6 @@ impl Interpreter {
             &mut HashMap::new(),
         );
 
-        // Instantiate all dependencies first (if not already running).
         for name in order {
             if !self.instances.contains_key(&name) {
                 let instance = self.instantiate_model(&name).await?;
@@ -197,17 +224,14 @@ impl Interpreter {
     // Introspection
     // -----------------------------------------------------------------------
 
-    /// Iterate all model definitions (static, resolved).
     pub fn definitions(&self) -> impl Iterator<Item = (&str, &ModelDef)> {
         self.definitions.iter().map(|(k, v)| (k.as_str(), v))
     }
 
-    /// Get a single model definition by name.
     pub fn definition(&self, name: &str) -> Option<&ModelDef> {
         self.definitions.get(name)
     }
 
-    /// Names of all currently running model instances.
     pub fn running_models(&self) -> impl Iterator<Item = &str> {
         self.instances.keys().map(String::as_str)
     }
@@ -282,6 +306,7 @@ impl Interpreter {
 
         let stopped = Arc::new(AtomicBool::new(false));
         let stop_notify = Arc::new(Notify::new());
+        let output_log = Arc::new(Mutex::new(VecDeque::new()));
 
         let instance = Arc::new(ModelInstance {
             def: Arc::new(def),
@@ -289,6 +314,8 @@ impl Interpreter {
             status,
             stopped,
             stop_notify,
+            output_log,
+            process_phases: HashMap::new(),
             _process_handles: Vec::new(),
             _goal_handles: Vec::new(),
         });
@@ -321,18 +348,25 @@ impl Interpreter {
 
         // --- Spawn process tasks ---
         let mut process_handles: Vec<JoinHandle<()>> = Vec::new();
+        let mut process_phases: HashMap<String, watch::Receiver<ProcessPhase>> = HashMap::new();
+
         for proc_name in &task.processes {
             let Some(proc_def) = instance.def.processes.get(proc_name) else {
                 warn!(process = proc_name, "process not found in model — skipping");
                 continue;
             };
             let proc_def = Arc::new(proc_def.clone());
+            let (phase_tx, phase_rx) = watch::channel(ProcessPhase::Idle);
+            process_phases.insert(proc_name.clone(), phase_rx);
+
             let ctx = ProcessContext {
                 scope: Arc::clone(&instance.scope),
                 status: Arc::clone(&instance.status),
-                executor: self.executor.clone(),
+                executor: Arc::clone(&self.executor),
                 stopped: Arc::clone(&stopped),
                 stop_notify: Arc::clone(&stop_notify),
+                output_log: Arc::clone(&instance.output_log),
+                phase_tx: Arc::new(phase_tx),
             };
             let handle = tokio::spawn(execute_process(proc_def, ctx));
             process_handles.push(handle);
@@ -348,7 +382,6 @@ impl Interpreter {
             };
             let goal_def = goal_def.clone();
 
-            // Only operations with declared effects are visible to the planner.
             let ops_with_effects: Vec<Arc<OperationDef>> = instance
                 .scope
                 .local_operations()
@@ -362,7 +395,8 @@ impl Interpreter {
                 Arc::clone(&instance.status),
                 Arc::clone(&instance.scope),
                 Arc::clone(&self.planner),
-                self.executor.clone(),
+                Arc::clone(&self.executor),
+                Arc::clone(&instance.output_log),
                 Arc::clone(&stopped),
                 Arc::clone(&stop_notify),
             ));
@@ -370,13 +404,15 @@ impl Interpreter {
             debug!(model = model_name, goal = goal_name, "goal monitor spawned");
         }
 
-        // Replace the instance entry with one that holds the task handles.
+        // Replace instance with one that has the task handles and phase receivers.
         let new_instance = Arc::new(ModelInstance {
             def: Arc::clone(&instance.def),
             scope: Arc::clone(&instance.scope),
             status: Arc::clone(&instance.status),
             stopped: Arc::clone(&stopped),
             stop_notify: Arc::clone(&stop_notify),
+            output_log: Arc::clone(&instance.output_log),
+            process_phases,
             _process_handles: process_handles,
             _goal_handles: goal_handles,
         });
@@ -397,28 +433,20 @@ fn build_scope(
     instances: &HashMap<String, Arc<ModelInstance>>,
     global_scope: Arc<Scope>,
 ) -> Arc<Scope> {
-    // Model scope inherits from the global scope so any future built-ins are
-    // accessible from every model without explicit qualification.
     let mut scope = Scope::new(Some(global_scope));
 
-    // Insert stream nodes.
     for (name, stream_ref) in stream_nodes {
         scope.insert(name.clone(), ScopeItem::Stream(Arc::clone(stream_ref)));
     }
 
-    // Insert status nodes.
     for (name, status_ref) in status_nodes {
         scope.insert(name.clone(), ScopeItem::Status(Arc::clone(status_ref)));
     }
 
-    // Insert operations.
     for (name, op_def) in &def.operations {
         scope.insert(name.clone(), ScopeItem::Operation(Arc::new(op_def.clone())));
     }
 
-    // Wire eagerly imported model scopes as sub-scopes.
-    // This mirrors Python's `import foo` — `foo` becomes a name in the current
-    // scope, and `foo.bar` resolves into the imported model's scope.
     for import_entry in &def.imports {
         if !import_entry.template
             && let Some(imported) = instances.get(&import_entry.name)
@@ -437,7 +465,6 @@ fn build_scope(
 // Stream binding propagation
 // ---------------------------------------------------------------------------
 
-/// Spawn a background task for each `lhs ~ rhs` stream binding.
 fn spawn_binding_tasks(def: &ModelDef, scope: &Arc<Scope>) {
     for (lhs_path, rhs_path) in &def.bindings {
         let Some(lhs_stream) = scope.resolve_stream(lhs_path) else {
@@ -452,7 +479,6 @@ fn spawn_binding_tasks(def: &ModelDef, scope: &Arc<Scope>) {
     }
 }
 
-/// Continuously copy `src` value into `dst` (polling every 50 ms).
 async fn propagate_stream(src: StreamRef, dst: StreamRef) {
     loop {
         if let Some(val) = src.get() {
@@ -473,13 +499,13 @@ async fn run_goal_monitor(
     status: Arc<StatusState>,
     scope: Arc<Scope>,
     planner: Arc<dyn PlannerInterface>,
-    executor: Executor,
+    executor: Arc<dyn ExecutorInterface>,
+    output_log: Arc<Mutex<VecDeque<String>>>,
     stopped: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
 ) {
     info!(goal = %goal.name, "goal monitor active");
 
-    // Start at the current head of the change-event chain.
     let mut pos = status.event_head().latest();
 
     loop {
@@ -505,10 +531,32 @@ async fn run_goal_monitor(
                             warn!(path = %op_path.join("."), "plan op not found in scope");
                             continue;
                         };
-                        let result = executor.execute(&op, &status, &scope).await;
+
+                        // Build a minimal context for goal-monitor execution.
+                        let (phase_tx, _phase_rx) = watch::channel(ProcessPhase::Idle);
+                        let ctx = ProcessContext {
+                            scope: Arc::clone(&scope),
+                            status: Arc::clone(&status),
+                            executor: Arc::clone(&executor),
+                            stopped: Arc::clone(&stopped),
+                            stop_notify: Arc::clone(&stop_notify),
+                            output_log: Arc::clone(&output_log),
+                            phase_tx: Arc::new(phase_tx),
+                        };
+
+                        let result = crate::process::run_operation_pub(&op, &ctx).await;
                         for (key, val) in &result.effects {
                             if let Err(e) = status.set(key, val.clone()) {
                                 warn!(%e, "goal monitor: failed to apply effect");
+                            }
+                        }
+                        if !result.stdout.is_empty() {
+                            let mut log = output_log.lock().await;
+                            for line in result.stdout.lines() {
+                                if log.len() >= 200 {
+                                    log.pop_front();
+                                }
+                                log.push_back(line.to_owned());
                             }
                         }
                     }
@@ -520,8 +568,6 @@ async fn run_goal_monitor(
             break;
         }
 
-        // Wait for the next status change. Create the stop future BEFORE
-        // re-checking the stop flag to close the TOCTOU window.
         let stop_fut = stop_notify.notified();
         tokio::pin!(stop_fut);
         if stopped.load(Ordering::Acquire) {

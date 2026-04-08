@@ -1,7 +1,11 @@
-//! Process definitions and async interpreter.
+//! Process definitions, async interpreter, and executor interface.
 //!
 //! A `ProcessDef` is the static description of a process (its statement tree).
 //! `execute_process` runs it as a tokio task.
+//!
+//! The `ExecutorInterface` trait decouples the process interpreter from any
+//! specific language backend. `asdf-executor` implements it; `MockExecutor`
+//! provides a test stand-in.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -10,11 +14,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use tracing::{debug, warn};
 
 use crate::error::RuntimeError;
 use crate::model::QPath;
-use crate::operation::{CondExpr, OperationDef};
+use crate::operation::{CodeRef, CondExpr, EffectEntry, OperationDef};
 use crate::scope::Scope;
 use crate::status::{StatusState, StatusValue, eval_cond};
 use crate::stream::StreamValue;
@@ -46,6 +51,86 @@ pub fn parse_duration_ms(lit: &str) -> Result<u64, RuntimeError> {
     } else {
         lit.parse::<u64>()
             .map_err(|_| RuntimeError::InvalidDuration(lit.to_owned()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ExecutionOutcome
+// ---------------------------------------------------------------------------
+
+/// Result returned by `ExecutorInterface::execute_op`.
+#[derive(Debug, Default)]
+pub struct ExecutionOutcome {
+    /// Named stream outputs from the operation.
+    pub outputs: HashMap<String, StreamValue>,
+    /// Raw effect strings (`status_name → value_string`) from the backend.
+    pub effects: HashMap<String, String>,
+    /// Captured stdout/stderr text (empty string when nothing was printed).
+    pub stdout: String,
+    /// True when the operation raised `Abort` — signals a non-fatal failure.
+    pub aborted: bool,
+    /// Error message when `success == false` and `aborted == false`.
+    pub error: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// ExecutorInterface
+// ---------------------------------------------------------------------------
+
+/// Trait implemented by language backends (and `MockExecutor` for tests).
+///
+/// Uses a boxed future so it is object-safe (`dyn ExecutorInterface`).
+pub trait ExecutorInterface: Send + Sync {
+    fn execute_op<'a>(
+        &'a self,
+        code: &'a CodeRef,
+        inputs: HashMap<String, StreamValue>,
+    ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>>;
+}
+
+// ---------------------------------------------------------------------------
+// MockExecutor
+// ---------------------------------------------------------------------------
+
+/// Test/fallback executor: applies the first `possible_value` from each effect
+/// and produces no real outputs or stdout. Never connects to any backend.
+pub struct MockExecutor;
+
+impl ExecutorInterface for MockExecutor {
+    fn execute_op<'a>(
+        &'a self,
+        _code: &'a CodeRef,
+        _inputs: HashMap<String, StreamValue>,
+    ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
+        Box::pin(async { ExecutionOutcome::default() })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ProcessPhase
+// ---------------------------------------------------------------------------
+
+/// Observable phase of a running process — updated in real time.
+#[derive(Debug, Clone, Default)]
+pub enum ProcessPhase {
+    #[default]
+    Idle,
+    /// Executing an operation.
+    Running(String),
+    /// Blocked waiting for a condition.
+    Waiting(String),
+    /// Sleeping inside `delay()`.
+    Sleeping,
+}
+
+impl ProcessPhase {
+    pub fn as_str(&self) -> String {
+        match self {
+            Self::Idle => "idle".to_owned(),
+            Self::Running(op) => format!("run:{op}"),
+            Self::Waiting(cond) => format!("wait:{cond}"),
+            Self::Sleeping => "sleep".to_owned(),
+        }
     }
 }
 
@@ -95,52 +180,8 @@ pub struct OperationResult {
     pub effects: Vec<(String, StatusValue)>,
     /// Named output stream values produced by the operation.
     pub outputs: HashMap<String, StreamValue>,
-}
-
-// ---------------------------------------------------------------------------
-// Executor enum (avoids `dyn async fn` complexity)
-// ---------------------------------------------------------------------------
-
-/// Concrete executor variants. Add new backends here as the system grows.
-#[derive(Clone)]
-pub enum Executor {
-    Mock,
-}
-
-impl Executor {
-    /// Execute an operation and return its result.
-    ///
-    /// `MockExecutor` picks the *first* `possible_value` from each effect
-    /// (optimistic — best-case assumption for testing/planning).
-    pub async fn execute(
-        &self,
-        op: &OperationDef,
-        _status: &Arc<StatusState>,
-        _scope: &Arc<Scope>,
-    ) -> OperationResult {
-        match self {
-            Self::Mock => mock_execute(op),
-        }
-    }
-}
-
-fn mock_execute(op: &OperationDef) -> OperationResult {
-    let effects = op
-        .effects
-        .iter()
-        .filter_map(|e| {
-            let key = e.target.join(".");
-            let val = e.possible_values.first()?.clone();
-            Some((key, val))
-        })
-        .collect();
-
-    debug!(op = %op.key(), "mock execute");
-
-    OperationResult {
-        effects,
-        outputs: HashMap::new(),
-    }
+    /// Captured stdout text (empty when nothing was printed).
+    pub stdout: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -155,16 +196,24 @@ fn mock_execute(op: &OperationDef) -> OperationResult {
 pub struct ProcessContext {
     pub scope: Arc<Scope>,
     pub status: Arc<StatusState>,
-    pub executor: Executor,
+    pub executor: Arc<dyn ExecutorInterface>,
     /// Shared stop flag. Set to `true` to request termination.
     pub stopped: Arc<AtomicBool>,
     /// Notified when the stop flag is set — wakes tasks blocked on event waits.
     pub stop_notify: Arc<tokio::sync::Notify>,
+    /// Output log shared with the model instance — append stdout lines here.
+    pub output_log: Arc<tokio::sync::Mutex<std::collections::VecDeque<String>>>,
+    /// Phase sender — updated as statements execute.
+    pub phase_tx: Arc<watch::Sender<ProcessPhase>>,
 }
 
 impl ProcessContext {
     pub fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
+    }
+
+    fn set_phase(&self, phase: ProcessPhase) {
+        let _ = self.phase_tx.send(phase);
     }
 }
 
@@ -182,8 +231,6 @@ pub async fn execute_process(def: Arc<ProcessDef>, ctx: ProcessContext) {
 }
 
 /// Run a list of statements, stopping early if the stop flag is set.
-///
-/// Returns a boxed future to allow mutual recursion with `run_stmt`.
 fn run_stmts(
     stmts: Vec<ProcessStmt>,
     ctx: ProcessContext,
@@ -209,7 +256,7 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
             },
 
             ProcessStmt::On { cond, body } => {
-                // Start at the current head and fast-forward to the latest change.
+                let cond_str = format!("{cond:?}");
                 let mut pos = ctx.status.event_head().latest();
                 loop {
                     if ctx.is_stopped() {
@@ -217,16 +264,14 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                     }
                     let snap = ctx.status.snapshot();
                     if eval_cond(&cond, &snap) {
+                        ctx.set_phase(ProcessPhase::Idle);
                         run_stmts(body.clone(), ctx.clone()).await;
                         if ctx.is_stopped() {
                             return;
                         }
-                        // Fast-forward past any changes that happened during body.
                         pos = ctx.status.event_head().latest();
                     } else {
-                        // Create the notified future BEFORE re-checking the stop flag
-                        // to avoid a TOCTOU race where stop fires between the check and
-                        // entering the select.
+                        ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
                         let stop_fut = ctx.stop_notify.notified();
                         tokio::pin!(stop_fut);
                         if ctx.is_stopped() {
@@ -245,7 +290,9 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
             }
 
             ProcessStmt::Delay(ms) => {
+                ctx.set_phase(ProcessPhase::Sleeping);
                 tokio::time::sleep(tokio::time::Duration::from_millis(ms)).await;
+                ctx.set_phase(ProcessPhase::Idle);
             }
 
             ProcessStmt::Run(path) => {
@@ -253,9 +300,25 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                     warn!(path = %path.join("."), "run: operation not found in scope");
                     return;
                 };
-                let result = ctx.executor.execute(&op, &ctx.status, &ctx.scope).await;
+                let op_key = op.key();
+                ctx.set_phase(ProcessPhase::Running(op_key.clone()));
+
+                let result = run_operation(&op, &ctx).await;
                 apply_effects(&result, &ctx.status);
                 apply_outputs(&result, &ctx.scope);
+
+                // Forward stdout to the shared output log, tagged with op name.
+                if !result.stdout.is_empty() {
+                    let mut log = ctx.output_log.lock().await;
+                    for line in result.stdout.lines() {
+                        if log.len() >= 200 {
+                            log.pop_front();
+                        }
+                        log.push_back(format!("[{}] {}", op_key, line));
+                    }
+                }
+
+                ctx.set_phase(ProcessPhase::Idle);
             }
 
             ProcessStmt::Set { target, value } => {
@@ -275,6 +338,96 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
             }
         }
     })
+}
+
+// ---------------------------------------------------------------------------
+// Operation execution
+// ---------------------------------------------------------------------------
+
+/// Public wrapper used by the goal monitor in `runtime.rs`.
+pub async fn run_operation_pub(op: &Arc<OperationDef>, ctx: &ProcessContext) -> OperationResult {
+    run_operation(op, ctx).await
+}
+
+async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> OperationResult {
+    // Collect input stream values from scope.
+    let mut inputs: HashMap<String, StreamValue> = HashMap::new();
+    for path in &op.inputs {
+        let key = path.last().cloned().unwrap_or_default();
+        if let Some(stream) = ctx.scope.resolve_stream(path) {
+            if let Some(val) = stream.get() {
+                inputs.insert(key, val);
+            }
+        }
+    }
+
+    let Some(code) = op.code.as_ref() else {
+        // No code → mock: apply first possible_value from each effect.
+        return mock_result(op);
+    };
+
+    let outcome = ctx.executor.execute_op(code, inputs).await;
+
+    if outcome.aborted || outcome.error.is_some() {
+        if outcome.aborted {
+            debug!(op = %op.key(), "operation aborted — applying on_failure effects");
+        } else {
+            warn!(op = %op.key(), error = ?outcome.error, "operation failed — applying on_failure effects");
+        }
+        let effects = resolve_effects(&op.on_failure);
+        return OperationResult {
+            effects,
+            outputs: HashMap::new(),
+            stdout: outcome.stdout,
+        };
+    }
+
+    // Parse backend effect strings into StatusValues.
+    let mut effects: Vec<(String, StatusValue)> = Vec::new();
+    for (key, val_str) in &outcome.effects {
+        let sv = parse_status_value_str(val_str, key);
+        effects.push((key.clone(), sv));
+    }
+    // Also apply declared effects (first possible_value) for operations that
+    // don't return effect strings from the backend.
+    if effects.is_empty() {
+        effects = resolve_effects(&op.effects);
+    }
+
+    OperationResult {
+        effects,
+        outputs: outcome.outputs,
+        stdout: outcome.stdout,
+    }
+}
+
+fn mock_result(op: &Arc<OperationDef>) -> OperationResult {
+    let effects = resolve_effects(&op.effects);
+    debug!(op = %op.key(), "mock execute (no code ref)");
+    OperationResult {
+        effects,
+        outputs: HashMap::new(),
+        stdout: String::new(),
+    }
+}
+
+fn resolve_effects(entries: &[EffectEntry]) -> Vec<(String, StatusValue)> {
+    entries
+        .iter()
+        .filter_map(|e| {
+            let key = e.target.join(".");
+            let val = e.possible_values.first()?.clone();
+            Some((key, val))
+        })
+        .collect()
+}
+
+fn parse_status_value_str(s: &str, _key: &str) -> StatusValue {
+    match s {
+        "true" | "1" => StatusValue::Bool(true),
+        "false" | "0" => StatusValue::Bool(false),
+        other => StatusValue::Variant(other.to_owned()),
+    }
 }
 
 fn apply_effects(result: &OperationResult, status: &Arc<StatusState>) {

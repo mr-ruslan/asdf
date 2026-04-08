@@ -20,10 +20,47 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::Parser;
 use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
+
+// ── Log file writer ───────────────────────────────────────────────────────────
+
+/// Cloneable file writer for use as a `tracing_subscriber` MakeWriter.
+/// Each clone shares the same underlying file via Arc<Mutex>.
+#[derive(Clone)]
+struct FileWriter(std::sync::Arc<std::sync::Mutex<std::io::BufWriter<std::fs::File>>>);
+
+impl std::io::Write for FileWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.lock().unwrap().flush()
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for FileWriter {
+    type Writer = Self;
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+impl FileWriter {
+    fn open(path: &str) -> anyhow::Result<Self> {
+        let f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| anyhow::anyhow!("cannot open log file {path}: {e}"))?;
+        Ok(Self(std::sync::Arc::new(std::sync::Mutex::new(
+            std::io::BufWriter::new(f),
+        ))))
+    }
+}
 
 use asdf_api::{ApiConfig, ApiServer};
 use asdf_core::runtime::Interpreter;
+use asdf_executor::{core_impl::SharedExecutor, executor::BackendExecutor};
 use asdf_parser::{loader, parser, preprocessor};
 use asdf_planner::planner::SimplePlanner;
 
@@ -82,13 +119,55 @@ async fn main() -> anyhow::Result<()> {
         cfg.server.port = p;
     }
 
-    // 2. Init tracing
-    let filter =
+    // 2. Init tracing — console (all logs) + optional per-category log files.
+    let level_filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.log.level));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
+    let console = tracing_subscriber::fmt::layer()
+        .with_target(true)
         .compact()
+        .with_filter(level_filter);
+
+    // Web log: HTTP/WebSocket access from asdf_api / tower layers.
+    let web_layer = cfg.log.web_file.as_deref().and_then(|p| {
+        match FileWriter::open(p) {
+            Ok(w) => Some(
+                tracing_subscriber::fmt::layer()
+                    .with_target(true)
+                    .with_ansi(false)
+                    .with_writer(w)
+                    .with_filter(
+                        tracing_subscriber::filter::Targets::new()
+                            .with_target("asdf_api", tracing::Level::DEBUG)
+                            .with_target("tower_http", tracing::Level::DEBUG),
+                    ),
+            ),
+            Err(e) => { eprintln!("WARN: {e}"); None }
+        }
+    });
+
+    // Model log: operation execution, status changes, planner events.
+    let model_layer = cfg.log.model_file.as_deref().and_then(|p| {
+        match FileWriter::open(p) {
+            Ok(w) => Some(
+                tracing_subscriber::fmt::layer()
+                    .with_target(true)
+                    .with_ansi(false)
+                    .with_writer(w)
+                    .with_filter(
+                        tracing_subscriber::filter::Targets::new()
+                            .with_target("asdf_core", tracing::Level::DEBUG)
+                            .with_target("asdf_executor", tracing::Level::DEBUG)
+                            .with_target("asdf_planner", tracing::Level::DEBUG),
+                    ),
+            ),
+            Err(e) => { eprintln!("WARN: {e}"); None }
+        }
+    });
+
+    tracing_subscriber::registry()
+        .with(console)
+        .with(web_layer)
+        .with(model_layer)
         .init();
 
     // 3. Parse .asdf files → model definitions
@@ -110,11 +189,22 @@ async fn main() -> anyhow::Result<()> {
         bail!("no models found in the provided files");
     }
 
-    // 4. Create interpreter
-    let interpreter = Interpreter::new(all_defs, Arc::new(SimplePlanner))
-        .context("failed to create interpreter")?;
+    // 4. Connect language backends (if configured)
+    let mut backend_executor = BackendExecutor::new();
+    for entry in &cfg.backends {
+        info!(url = %entry.url, "connecting to language backend");
+        if let Err(e) = backend_executor.register_backend(&entry.url).await {
+            warn!(url = %entry.url, error = %e, "failed to connect to backend — operations using it will fail");
+        }
+    }
+    let executor = Arc::new(SharedExecutor::new(backend_executor));
 
-    // 5. Wrap in shared state and build API server
+    // 5. Create interpreter
+    let interpreter =
+        Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
+            .context("failed to create interpreter")?;
+
+    // 6. Wrap in shared state and build API server
     let api_config: ApiConfig = cfg.to_api_config();
     let server = ApiServer::new(interpreter, api_config.clone());
     let state = server.app_state();

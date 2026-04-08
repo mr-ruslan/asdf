@@ -42,6 +42,7 @@ fn op_with_effect(name: &str, target: &str, val: StatusValue) -> Arc<OperationDe
             target: vec![target.into()],
             possible_values: vec![val],
         }],
+        on_failure: vec![],
         code: None,
         spec: HashMap::new(),
     })
@@ -67,6 +68,7 @@ fn op_with_cond_and_effect(
             target: vec![target.into()],
             possible_values: vec![effect_val],
         }],
+        on_failure: vec![],
         code: None,
         spec: HashMap::new(),
     })
@@ -182,6 +184,7 @@ fn test_plan_indefinite_effect_optimistic() {
             target: vec!["up".into()],
             possible_values: StatusType::Bool.all_values(), // [false, true]
         }],
+        on_failure: vec![],
         code: None,
         spec: HashMap::new(),
     });

@@ -472,6 +472,10 @@ fn parse_operation_field(pair: Pair<Rule>) -> OperationField {
             let set = self::inner(inner).next().expect("effect_set");
             OperationField::Effect(parse_effect_set(set))
         }
+        Rule::on_failure_field => {
+            let set = self::inner(inner).next().expect("effect_set");
+            OperationField::OnFailure(parse_effect_set(set))
+        }
         Rule::code_field => {
             let code = self::inner(inner).next().expect("code_ref");
             OperationField::Code(parse_code_ref(code))

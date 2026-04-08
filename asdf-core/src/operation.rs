@@ -83,8 +83,10 @@ pub struct OperationDef {
     pub outputs: Vec<QPath>,
     /// Optional precondition (`when:` clause).
     pub condition: Option<CondExpr>,
-    /// Declared effects on statuses.
+    /// Declared effects on statuses (applied on success).
     pub effects: Vec<EffectEntry>,
+    /// Effects applied when the operation fails or raises `Abort`.
+    pub on_failure: Vec<EffectEntry>,
     /// Code reference.
     pub code: Option<CodeRef>,
     /// Raw non-functional spec values.

@@ -42,6 +42,9 @@ pub struct ModelDetail {
 pub struct StreamInfo {
     pub name: String,
     pub ty: Value,
+    /// Raw source expression (e.g. `"raw_temperature |> distinct()"`).
+    /// `null` for streams without a derived expression.
+    pub expr: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -58,6 +61,7 @@ pub struct OperationInfo {
     pub outputs: Vec<String>,
     pub condition: Option<Value>,
     pub effects: Vec<EffectInfo>,
+    pub on_failure: Vec<EffectInfo>,
     pub code: Option<String>,
 }
 
@@ -175,6 +179,7 @@ fn model_to_detail(def: &ModelDef) -> ModelDetail {
         .map(|s| StreamInfo {
             name: s.name.clone(),
             ty: stream_type_to_json(&s.ty),
+            expr: s.expr.clone(),
         })
         .collect();
 
@@ -198,6 +203,18 @@ fn model_to_detail(def: &ModelDef) -> ModelDetail {
             condition: op.condition.as_ref().map(cond_to_json),
             effects: op
                 .effects
+                .iter()
+                .map(|e| EffectInfo {
+                    target: e.target.join("."),
+                    values: e
+                        .possible_values
+                        .iter()
+                        .map(|v| v.as_str().to_owned())
+                        .collect(),
+                })
+                .collect(),
+            on_failure: op
+                .on_failure
                 .iter()
                 .map(|e| EffectInfo {
                     target: e.target.join("."),

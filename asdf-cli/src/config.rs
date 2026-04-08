@@ -19,6 +19,15 @@ pub struct AsdfConfig {
     pub server: ServerConfig,
     #[serde(default)]
     pub log: LogConfig,
+    /// Language backend gRPC endpoints to connect on startup.
+    #[serde(default)]
+    pub backends: Vec<BackendEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackendEntry {
+    /// gRPC URL, e.g. `"http://localhost:50051"`.
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,12 +48,20 @@ impl Default for ServerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogConfig {
     pub level: String,
+    /// If set, HTTP/WebSocket access events are also written to this file.
+    #[serde(default)]
+    pub web_file: Option<String>,
+    /// If set, model/operation/process events are also written to this file.
+    #[serde(default)]
+    pub model_file: Option<String>,
 }
 
 impl Default for LogConfig {
     fn default() -> Self {
         Self {
             level: "info".to_owned(),
+            web_file: None,
+            model_file: None,
         }
     }
 }

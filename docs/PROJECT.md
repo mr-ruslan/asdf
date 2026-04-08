@@ -228,11 +228,15 @@ See [`docs/API.md`](API.md) for the full reference.
 
 The `frontend/index.html` single-page application is embedded in the `asdf-api` binary at compile time and served at `GET /`. It provides:
 
-- **Moveable graph canvas** (Cytoscape.js) with two modes:
-  - **Dataflow** — stream nodes (blue) + operation nodes (amber) connected by I/O stream edges
-  - **Effects** — status nodes (green) + operation nodes connected by condition edges (dashed, blue) and effect edges (solid, green); violated status nodes turn red
+- **Graph canvas** (Cytoscape.js) with two modes:
+  - **Dataflow** — stream nodes (blue pill) + status nodes (green ellipse) + operation nodes (amber rect) all in one graph; per-operation `_output` nodes (purple pill) for stdout; reactive derivation edges (dashed blue) parsed from stream `expr` fields; effect edges (solid green) from operations to statuses
+  - **Effects** — status nodes + operation nodes with condition (dashed blue) and effect (solid green) edges; violated statuses turn red
+- **Clickable stream nodes** — opens a floating Stream Detail panel showing name, type, expression, and live value
+- **Informative op tooltips** — hover any operation to see its inputs → outputs, `when` condition, and `effects`
+- **Clickable `_output` nodes** — opens the Output panel filtered to that operation's stdout
 - **Live right panel** — status and stream values updated in real time via WebSocket
-- **Draggable floating panels** — Goals (with satisfaction indicator ✓/✗), Processes, Tasks
+- **Draggable floating panels** — Goals (✓/✗ per constraint), Processes (with live phase: `Running(op)`, `Waiting(cond)`, `Sleeping`, `Idle`), Tasks, Output log, Stream detail
+- **Output log** — captures and displays stdout from Python operations; filterable by operation; auto-scrolls
 - **Model switcher** — sidebar lists all loaded models with running indicator
 - **Inline value editing** — click the pencil icon to set any status or stream value
 - **Task activation** — start/stop model tasks from the toolbar
