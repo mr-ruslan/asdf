@@ -29,15 +29,31 @@ The runtime core -- reactive engine, planner, process scheduler, and executor co
 | **Async Runtime** | [Tokio](https://tokio.rs/) | Task scheduling, timers, I/O, work-stealing executor |
 | **DSL Parser** | [pest](https://pest.rs/) | PEG grammar in `.pest` files, derives parser from grammar |
 | **Graph Structure** | [petgraph](https://docs.rs/petgraph/) | Directed graph for model: nodes = streams/statuses/ops, edges = dependencies |
-| **HTTP/WebSocket API** | [Axum](https://docs.rs/axum/) | Tokio-native web framework with built-in WebSocket support |
+| **HTTP/WebSocket API** | [Axum](https://docs.rs/axum/) `ws` feature | Tokio-native web framework; REST handlers + WebSocket upgrade for real-time push |
 | **gRPC (Executor)** | [tonic](https://docs.rs/tonic/) + [prost](https://docs.rs/prost/) | Backend execution protocol; language and URI backends implement this interface |
 | **HTTP Client** | [reqwest](https://docs.rs/reqwest/) | Fetching remote code fragments via URI backends |
 | **Serialization** | Protocol Buffers (executor), JSON (API) | Protobuf for efficient backend communication; JSON for developer-facing API |
 | **Planner Core** | Custom (GOAP-inspired A*) | Domain-specific: searches operation-effect graph to satisfy status goals |
 | **Plugin System** | Binary executables + IPC protocol | User-supplied plugins extend built-in planner mechanisms |
-| **Configuration** | TOML | Rust ecosystem standard; used for runtime config (backend registration, API settings) |
+| **Configuration** | TOML | Runtime config: server host/port, log level, backend registration |
+| **CLI Arg Parsing** | [clap](https://docs.rs/clap/) v4 (derive) | `FILES...`, `--task`, `--model`, `--no-repl`, `--host`, `--port`, `--config` |
+| **REPL** | [rustyline](https://docs.rs/rustyline/) v14 | Readline editing, history, `/command` dispatch |
+| **Async stream utils** | [futures-util](https://docs.rs/futures-util/) | `SinkExt`/`StreamExt` for WebSocket send/receive loop |
 | **Testing** | cargo test + [proptest](https://docs.rs/proptest/) | Unit tests + property-based testing for planner correctness |
 | **Documentation** | [mdBook](https://rust-lang.github.io/mdBook/) | Rust ecosystem standard for project documentation |
+
+## Web UI
+
+The browser UI is a single self-contained HTML file (`frontend/index.html`) embedded in the `asdf-api` binary at compile time via `include_str!`. It uses CDN-hosted libraries — no build step required.
+
+| Library | Version | Role |
+|---|---|---|
+| [Cytoscape.js](https://cytoscape.org/) | 3.30 | Interactive graph canvas with drag/zoom/pan |
+| [cytoscape-dagre](https://github.com/cytoscape/cytoscape.js-dagre) | 2.5 | Hierarchical (DAG) auto-layout |
+| [dagre](https://github.com/dagrejs/dagre) | 0.8 | Layout engine used by cytoscape-dagre |
+| Inter + JetBrains Mono | — | Typography (Google Fonts CDN) |
+
+The UI communicates with the API server over REST (initial load) and WebSocket (live updates). No framework — plain ES2022 with `async/await`.
 
 ## Code Execution Protocol
 

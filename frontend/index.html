@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASDF — Active-knowledge Status-driven Data Flow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:       #0d1117;
+  --panel:    #161b22;
+  --panel2:   #1c2333;
+  --border:   #30363d;
+  --hover:    #21262d;
+  --accent:   #58a6ff;
+  --accent-d: #1f6feb;
+  --green:    #3fb950;
+  --amber:    #d29922;
+  --red:      #f85149;
+  --purple:   #bc8cff;
+  --text:     #e6edf3;
+  --muted:    #8b949e;
+  --font:     'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono:     'JetBrains Mono', 'Fira Code', monospace;
+  --r:        6px;
+  --sidebar-w: 210px;
+  --right-w:  270px;
+  --toolbar-h: 48px;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 13px; overflow: hidden; }
+::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: transparent; } ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+/* ── Layout ── */
+#app { display: grid; grid-template-columns: var(--sidebar-w) 1fr var(--right-w); height: 100vh; }
+
+/* ── Sidebar ── */
+#sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.brand {
+  padding: 14px 16px 12px;
+  font-size: 15px; font-weight: 700; letter-spacing: .5px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 8px;
+}
+.brand svg { flex-shrink: 0; }
+.section-label {
+  padding: 12px 16px 6px;
+  font-size: 10px; font-weight: 600; letter-spacing: 1px;
+  text-transform: uppercase; color: var(--muted);
+}
+#model-list { flex: 1; overflow-y: auto; }
+.model-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 16px; cursor: pointer;
+  border-left: 3px solid transparent; transition: background .12s;
+}
+.model-item:hover { background: var(--hover); }
+.model-item.active { background: var(--hover); border-left-color: var(--accent); color: var(--accent); }
+.model-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); flex-shrink: 0; }
+.model-dot.running { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.model-name { font-size: 12px; font-weight: 500; truncate: true; }
+
+/* ── Mode toggle ── */
+#mode-wrap { padding: 10px 16px 16px; }
+#mode-toggle { display: flex; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
+.mode-btn { flex: 1; padding: 6px 8px; border: none; background: none; color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; transition: all .15s; }
+.mode-btn.active { background: var(--accent-d); color: #fff; }
+
+/* ── Sidebar bottom ── */
+#ws-dot { padding: 10px 16px 14px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); margin-top: auto; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex-shrink: 0; }
+.dot.connected { background: var(--green); box-shadow: 0 0 5px var(--green); }
+
+/* ── Main area ── */
+#main { display: flex; flex-direction: column; position: relative; overflow: hidden; }
+
+/* ── Toolbar ── */
+#toolbar {
+  height: var(--toolbar-h);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 10px;
+  padding: 0 16px; flex-shrink: 0;
+}
+#model-title { font-weight: 600; font-size: 13px; flex: 1; }
+#model-title .task-badge { font-size: 10px; font-weight: 500; color: var(--muted); background: var(--panel2); border: 1px solid var(--border); border-radius: 12px; padding: 2px 7px; margin-left: 8px; }
+.btn { padding: 5px 12px; border-radius: var(--r); border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s; }
+.btn:hover { background: var(--hover); border-color: var(--muted); }
+.btn.primary { background: var(--accent-d); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent); }
+.btn.danger { background: #2d1b1b; border-color: var(--red); color: var(--red); }
+.btn.danger:hover { background: #3d2020; }
+#task-select { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: var(--r); padding: 4px 8px; font-size: 12px; font-family: var(--font); cursor: pointer; }
+
+/* ── Graph canvas ── */
+#cy-wrap { flex: 1; position: relative; }
+#cy { width: 100%; height: 100%; background: var(--bg); }
+
+/* ── Floating panels ── */
+.fp {
+  position: absolute;
+  min-width: 180px; max-width: 280px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  user-select: none;
+  z-index: 10;
+}
+.fp-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .8px; color: var(--muted);
+}
+.fp-header:active { cursor: grabbing; }
+.fp-body { padding: 6px 0; max-height: 200px; overflow-y: auto; }
+.fp-row { padding: 5px 12px; font-size: 12px; display: flex; align-items: flex-start; gap: 6px; }
+.fp-row .tag { font-size: 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 1px 6px; color: var(--muted); white-space: nowrap; }
+.fp-empty { padding: 10px 12px; color: var(--muted); font-size: 11px; font-style: italic; }
+.goal-ok { color: var(--green); } .goal-fail { color: var(--red); }
+.count-badge { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 1px 6px; font-size: 10px; min-width: 18px; text-align: center; }
+
+/* ── Right panel ── */
+#right-panel {
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+#right-panel .section-label { flex-shrink: 0; }
+.val-list { overflow-y: auto; flex: 1; }
+.val-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 12px 5px 14px;
+  border-bottom: 1px solid var(--border);
+  min-height: 34px;
+}
+.val-item:last-child { border-bottom: none; }
+.val-key { color: var(--muted); font-size: 11px; font-family: var(--mono); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.val-value { font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--text); }
+.val-value.bool-true { color: var(--green); }
+.val-value.bool-false { color: var(--red); }
+.val-value.null { color: var(--muted); font-style: italic; }
+.val-edit { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0; transition: opacity .15s; }
+.val-item:hover .val-edit { opacity: 1; }
+.val-edit:hover { color: var(--accent); background: var(--panel2); }
+.val-input { background: var(--panel2); border: 1px solid var(--accent); border-radius: 3px; color: var(--text); font-family: var(--mono); font-size: 11px; padding: 2px 5px; width: 80px; }
+
+/* ── Divider ── */
+.right-divider { height: 1px; background: var(--border); margin: 2px 0; flex-shrink: 0; }
+
+/* ── Empty state ── */
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; gap: 12px; color: var(--muted); }
+.empty-state h2 { font-size: 18px; font-weight: 600; color: var(--text); }
+.empty-state p { font-size: 12px; text-align: center; line-height: 1.5; max-width: 260px; }
+
+/* ── Tooltip ── */
+#cy-tooltip { position: absolute; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r); padding: 8px 10px; font-size: 11px; max-width: 220px; pointer-events: none; z-index: 20; display: none; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+#cy-tooltip .tt-title { font-weight: 600; margin-bottom: 4px; color: var(--text); }
+#cy-tooltip .tt-row { display: flex; gap: 6px; color: var(--muted); line-height: 1.6; }
+#cy-tooltip .tt-key { color: var(--accent); font-family: var(--mono); font-size: 10px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+<!-- ── Sidebar ── -->
+<aside id="sidebar">
+  <div class="brand">
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><rect x="1" y="1" width="6" height="6" rx="1.5" fill="#58a6ff"/><rect x="11" y="1" width="6" height="6" rx="1.5" fill="#3fb950"/><rect x="6" y="11" width="6" height="6" rx="1.5" fill="#d29922"/><path d="M4 7v4M14 7v4M4 11h10" stroke="#30363d" stroke-width="1.5" stroke-linecap="round"/></svg>
+    ASDF
+  </div>
+
+  <div class="section-label">Models</div>
+  <div id="model-list"><div class="fp-empty">Loading…</div></div>
+
+  <div id="mode-wrap">
+    <div class="section-label" style="padding-top:0">Graph Mode</div>
+    <div id="mode-toggle">
+      <button class="mode-btn active" data-mode="dataflow">Dataflow</button>
+      <button class="mode-btn" data-mode="effects">Effects</button>
+    </div>
+  </div>
+
+  <div id="ws-dot">
+    <span class="dot" id="ws-indicator"></span>
+    <span id="ws-label">Disconnected</span>
+  </div>
+</aside>
+
+<!-- ── Main ── -->
+<main id="main">
+  <div id="toolbar">
+    <span id="model-title">Select a model</span>
+    <select id="task-select" style="display:none"></select>
+    <button class="btn primary" id="btn-start" style="display:none" onclick="onStart()">▶ Start</button>
+    <button class="btn danger" id="btn-stop" style="display:none" onclick="onStop()">■ Stop</button>
+    <button class="btn" id="btn-layout" style="display:none" onclick="resetLayout()">⊞ Layout</button>
+  </div>
+  <div id="cy-wrap">
+    <div id="cy">
+      <div class="empty-state" id="empty-state">
+        <h2>No model loaded</h2>
+        <p>Select a model from the sidebar to inspect its graph, statuses, and streams.</p>
+      </div>
+    </div>
+    <div id="cy-tooltip"></div>
+    <!-- Floating panels (positioned by JS) -->
+    <div class="fp" id="fp-goals" style="left:16px;bottom:16px;display:none">
+      <div class="fp-header">Goals <span class="count-badge" id="goals-badge">0</span></div>
+      <div class="fp-body" id="goals-body"></div>
+    </div>
+    <div class="fp" id="fp-processes" style="left:210px;bottom:16px;display:none">
+      <div class="fp-header">Processes <span class="count-badge" id="procs-badge">0</span></div>
+      <div class="fp-body" id="procs-body"></div>
+    </div>
+    <div class="fp" id="fp-tasks" style="left:404px;bottom:16px;display:none">
+      <div class="fp-header">Tasks <span class="count-badge" id="tasks-badge">0</span></div>
+      <div class="fp-body" id="tasks-body"></div>
+    </div>
+  </div>
+</main>
+
+<!-- ── Right panel ── -->
+<aside id="right-panel">
+  <div class="section-label">Statuses</div>
+  <div class="val-list" id="status-list"><div class="fp-empty">—</div></div>
+  <div class="right-divider"></div>
+  <div class="section-label">Streams</div>
+  <div class="val-list" id="stream-list"><div class="fp-empty">—</div></div>
+</aside>
+
+</div><!-- #app -->
+
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<script>
+'use strict';
+cytoscape.use(cytoscapeDagre);
+
+// ── State ────────────────────────────────────────────────────────────────────
+const S = {
+  models: [],
+  currentModel: null,
+  modelDef: null,
+  liveState: null,
+  graphMode: 'dataflow',
+  ws: null,
+  cy: null,
+  wsRetry: 0,
+};
+
+// ── API helpers ──────────────────────────────────────────────────────────────
+const BASE = '';
+async function apiFetch(path, opts = {}) {
+  const r = await fetch(BASE + path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+  return r.json();
+}
+
+async function loadModels() {
+  S.models = await apiFetch('/api/models');
+  renderSidebar();
+}
+
+async function selectModel(name) {
+  S.currentModel = name;
+  S.modelDef = await apiFetch(`/api/models/${name}`);
+  try { S.liveState = await apiFetch(`/api/models/${name}/state`); } catch { S.liveState = null; }
+  renderAll();
+  connectWS(name);
+}
+
+async function onStart() {
+  if (!S.currentModel) return;
+  const task = document.getElementById('task-select').value || 'default';
+  await apiFetch(`/api/models/${S.currentModel}/start`, { method: 'POST', body: JSON.stringify({ task }) });
+  setTimeout(() => loadModels().then(() => selectModel(S.currentModel)), 200);
+}
+
+async function onStop() {
+  if (!S.currentModel) return;
+  await apiFetch(`/api/models/${S.currentModel}/stop`, { method: 'POST', body: '{}' });
+  setTimeout(() => loadModels().then(() => selectModel(S.currentModel)), 200);
+}
+
+// ── WebSocket ─────────────────────────────────────────────────────────────────
+function connectWS(model) {
+  if (S.ws) { S.ws.close(); S.ws = null; }
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/${model}`);
+  S.ws = ws;
+
+  ws.onopen = () => {
+    S.wsRetry = 0;
+    setWsDot(true);
+  };
+  ws.onmessage = e => {
+    try {
+      const msg = JSON.parse(e.data);
+      S.liveState = msg;
+      updateLiveUI();
+    } catch {}
+  };
+  ws.onclose = () => {
+    setWsDot(false);
+    if (S.currentModel === model) {
+      const delay = Math.min(2000 * Math.pow(1.5, S.wsRetry++), 30000);
+      setTimeout(() => { if (S.currentModel === model) connectWS(model); }, delay);
+    }
+  };
+  ws.onerror = () => ws.close();
+}
+
+function setWsDot(connected) {
+  document.getElementById('ws-indicator').classList.toggle('connected', connected);
+  document.getElementById('ws-label').textContent = connected ? 'Live' : 'Reconnecting…';
+}
+
+// ── Render: Sidebar ──────────────────────────────────────────────────────────
+function renderSidebar() {
+  const el = document.getElementById('model-list');
+  if (!S.models.length) { el.innerHTML = '<div class="fp-empty">No models loaded</div>'; return; }
+  el.innerHTML = S.models.map(m => `
+    <div class="model-item${m.name === S.currentModel ? ' active' : ''}" onclick="selectModel('${m.name}')">
+      <span class="model-dot${m.running ? ' running' : ''}"></span>
+      <span class="model-name">${m.name}</span>
+    </div>`).join('');
+}
+
+// ── Render: All ──────────────────────────────────────────────────────────────
+function renderAll() {
+  renderSidebar();
+  renderToolbar();
+  renderGraph();
+  renderRightPanel();
+  renderFloatingPanels();
+}
+
+function renderToolbar() {
+  const def = S.modelDef;
+  if (!def) return;
+  const running = S.models.find(m => m.name === S.currentModel)?.running;
+  const titleEl = document.getElementById('model-title');
+  titleEl.textContent = def.name;
+
+  const sel = document.getElementById('task-select');
+  sel.innerHTML = def.tasks.map(t => `<option value="${t.name}">${t.name}</option>`).join('');
+  sel.style.display = def.tasks.length ? '' : 'none';
+
+  document.getElementById('btn-start').style.display = running ? 'none' : '';
+  document.getElementById('btn-stop').style.display = running ? '' : 'none';
+  document.getElementById('btn-layout').style.display = '';
+}
+
+// ── Render: Right panel ──────────────────────────────────────────────────────
+function renderRightPanel() {
+  const def = S.modelDef;
+  const live = S.liveState;
+  renderStatusList(def, live);
+  renderStreamList(def, live);
+}
+
+function valClass(val) {
+  if (val === null || val === undefined || val === 'null') return 'null';
+  if (val === 'true') return 'bool-true';
+  if (val === 'false') return 'bool-false';
+  return '';
+}
+
+function renderStatusList(def, live) {
+  const el = document.getElementById('status-list');
+  if (!def || !def.statuses.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
+  el.innerHTML = def.statuses.map(s => {
+    const entry = live?.statuses?.[s.name];
+    const val = entry?.value ?? 'null';
+    const cls = valClass(val);
+    return `<div class="val-item">
+      <span class="val-key">${s.name}</span>
+      <span class="val-value ${cls}" id="sv-${s.name}">${val}</span>
+      <button class="val-edit" title="Set value" onclick="editStatus('${s.name}', '${val}')">✎</button>
+    </div>`;
+  }).join('');
+}
+
+function renderStreamList(def, live) {
+  const el = document.getElementById('stream-list');
+  if (!def || !def.streams.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
+  el.innerHTML = def.streams.map(s => {
+    const rawVal = live?.streams?.[s.name];
+    const val = rawVal === null || rawVal === undefined ? 'null' : JSON.stringify(rawVal);
+    const cls = valClass(val);
+    return `<div class="val-item">
+      <span class="val-key">${s.name}</span>
+      <span class="val-value ${cls}" id="stv-${s.name}">${val}</span>
+      <button class="val-edit" title="Set value" onclick="editStream('${s.name}', ${JSON.stringify(rawVal ?? null)})">✎</button>
+    </div>`;
+  }).join('');
+}
+
+// ── Live update (WS) ─────────────────────────────────────────────────────────
+function updateLiveUI() {
+  const live = S.liveState;
+  const def = S.modelDef;
+  if (!live || !def) return;
+
+  // Update status values in right panel
+  for (const s of (def.statuses || [])) {
+    const el = document.getElementById(`sv-${s.name}`);
+    if (!el) continue;
+    const val = live.statuses?.[s.name]?.value ?? 'null';
+    el.textContent = val;
+    el.className = `val-value ${valClass(val)}`;
+  }
+  // Update stream values in right panel
+  for (const s of (def.streams || [])) {
+    const el = document.getElementById(`stv-${s.name}`);
+    if (!el) continue;
+    const raw = live.streams?.[s.name];
+    const val = raw === null || raw === undefined ? 'null' : JSON.stringify(raw);
+    el.textContent = val;
+    el.className = `val-value ${valClass(val)}`;
+  }
+  // Update graph node labels
+  if (S.cy) {
+    for (const s of (def.statuses || [])) {
+      const node = S.cy.$(`#status_${cssId(s.name)}`);
+      if (node.length) {
+        const v = live.statuses?.[s.name]?.value ?? '?';
+        node.data('label', `${s.name}\n${v}`);
+        node.data('liveValue', v);
+        const violated = isStatusViolatingGoal(s.name, v);
+        node.data('violated', violated);
+      }
+    }
+    for (const s of (def.streams || [])) {
+      const node = S.cy.$(`#stream_${cssId(s.name)}`);
+      if (node.length) {
+        const raw = live.streams?.[s.name];
+        const v = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
+        node.data('label', `${s.name}\n${v}`);
+        node.data('liveValue', v);
+      }
+    }
+    S.cy.style().update();
+  }
+  // Update goal satisfaction in floating panel
+  updateGoalPanel();
+}
+
+function isStatusViolatingGoal(statusName, currentVal) {
+  if (!S.modelDef || !S.liveState) return false;
+  const snap = {};
+  for (const [k, entry] of Object.entries(S.liveState.statuses || {})) snap[k] = entry.value;
+  for (const g of (S.modelDef.goals || [])) {
+    for (const c of (g.constraints || [])) {
+      if (constraintViolated(c, snap)) return true;
+    }
+  }
+  return false;
+}
+
+function constraintViolated(c, snap) {
+  if (c.cmp) { return evalCmp(c.cmp, snap) === false; }
+  if (c.and) { return c.and.some(x => constraintViolated(x, snap)); }
+  if (c.or) { return c.or.every(x => constraintViolated(x, snap)); }
+  if (c.not) { return !constraintViolated(c.not, snap); }
+  return false;
+}
+
+function evalCmp(cmp, snap) {
+  const val = snap[cmp.lhs];
+  if (val === undefined) return null;
+  switch (cmp.op) {
+    case '==': return val === cmp.rhs;
+    case '!=': return val !== cmp.rhs;
+    default: return null;
+  }
+}
+
+// ── Render: Floating panels ──────────────────────────────────────────────────
+function renderFloatingPanels() {
+  const def = S.modelDef;
+  if (!def) { ['fp-goals','fp-processes','fp-tasks'].forEach(id => document.getElementById(id).style.display = 'none'); return; }
+
+  // Goals
+  const goalsEl = document.getElementById('goals-body');
+  document.getElementById('goals-badge').textContent = def.goals.length;
+  goalsEl.innerHTML = def.goals.length
+    ? def.goals.map(g => `<div class="fp-row"><span>${g.name}</span>${g.constraints.map(c => `<span class="tag">${condToStr(c)}</span>`).join('')}</div>`).join('')
+    : '<div class="fp-empty">No goals</div>';
+  document.getElementById('fp-goals').style.display = '';
+
+  // Processes
+  const procsEl = document.getElementById('procs-body');
+  document.getElementById('procs-badge').textContent = def.processes.length;
+  procsEl.innerHTML = def.processes.length
+    ? def.processes.map(p => `<div class="fp-row"><span>${p}</span></div>`).join('')
+    : '<div class="fp-empty">No processes</div>';
+  document.getElementById('fp-processes').style.display = '';
+
+  // Tasks
+  const tasksEl = document.getElementById('tasks-body');
+  document.getElementById('tasks-badge').textContent = def.tasks.length;
+  tasksEl.innerHTML = def.tasks.length
+    ? def.tasks.map(t => `<div class="fp-row"><span>${t.name}</span>${t.goals.map(g => `<span class="tag goal">${g}</span>`).join('')}${t.processes.map(p => `<span class="tag">${p}</span>`).join('')}</div>`).join('')
+    : '<div class="fp-empty">No tasks</div>';
+  document.getElementById('fp-tasks').style.display = '';
+}
+
+function updateGoalPanel() {
+  const def = S.modelDef;
+  const live = S.liveState;
+  if (!def || !live) return;
+  const snap = {};
+  for (const [k, entry] of Object.entries(live.statuses || {})) snap[k] = entry.value;
+  const goalsEl = document.getElementById('goals-body');
+  goalsEl.innerHTML = def.goals.map(g => {
+    const satisfied = g.constraints.every(c => !constraintViolated(c, snap));
+    const icon = satisfied ? '<span class="goal-ok">✓</span>' : '<span class="goal-fail">✗</span>';
+    return `<div class="fp-row">${icon}<span>${g.name}</span>${g.constraints.map(c => `<span class="tag">${condToStr(c)}</span>`).join('')}</div>`;
+  }).join('') || '<div class="fp-empty">No goals</div>';
+}
+
+function condToStr(c) {
+  if (c.cmp) return `${c.cmp.lhs} ${c.cmp.op} ${c.cmp.rhs}`;
+  if (c.in) return `${c.in.lhs} in [${c.in.values.join(',')}]`;
+  if (c.not) return `not(${condToStr(c.not)})`;
+  if (c.and) return c.and.map(condToStr).join(' && ');
+  if (c.or) return c.or.map(condToStr).join(' || ');
+  return JSON.stringify(c);
+}
+
+// ── Render: Graph ────────────────────────────────────────────────────────────
+function cssId(name) { return name.replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
+function buildElements(def, live, mode) {
+  const nodes = [], edges = [];
+  const snap = {};
+  for (const [k, entry] of Object.entries((live?.statuses) || {})) snap[k] = entry.value;
+
+  if (mode === 'dataflow') {
+    // Stream nodes
+    for (const s of def.streams) {
+      const raw = live?.streams?.[s.name];
+      const v = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
+      nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) }});
+    }
+    // Operation nodes + edges
+    for (const op of def.operations) {
+      nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name }});
+      for (const inp of op.inputs) {
+        edges.push({ data: { id: `e_in_${cssId(inp)}_${cssId(op.name)}`, source: `stream_${cssId(inp)}`, target: `op_${cssId(op.name)}`, kind: 'dataflow' }});
+      }
+      for (const out of op.outputs) {
+        edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' }});
+      }
+    }
+  } else {
+    // Effects mode: status + operation nodes
+    for (const s of def.statuses) {
+      const v = snap[s.name] ?? '?';
+      const violated = false; // will be updated via updateLiveUI
+      nodes.push({ data: { id: `status_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'status', name: s.name, liveValue: v, violated, ty: JSON.stringify(s.ty) }});
+    }
+    for (const op of def.operations) {
+      nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name }});
+      // Effect edges: op → status
+      for (const eff of op.effects) {
+        const tgt = `status_${cssId(eff.target)}`;
+        edges.push({ data: { id: `e_eff_${cssId(op.name)}_${cssId(eff.target)}`, source: `op_${cssId(op.name)}`, target: tgt, kind: 'effect', label: eff.values.join('/') }});
+      }
+      // Condition edges: status → op (dashed)
+      if (op.condition) {
+        for (const dep of condStatusDeps(op.condition)) {
+          edges.push({ data: { id: `e_cond_${cssId(dep)}_${cssId(op.name)}`, source: `status_${cssId(dep)}`, target: `op_${cssId(op.name)}`, kind: 'condition' }});
+        }
+      }
+    }
+  }
+  return [...nodes, ...edges];
+}
+
+function condStatusDeps(c) {
+  if (c.cmp) return [c.cmp.lhs];
+  if (c.in) return [c.in.lhs];
+  if (c.not) return condStatusDeps(c.not);
+  if (c.and) return c.and.flatMap(condStatusDeps);
+  if (c.or) return c.or.flatMap(condStatusDeps);
+  return [];
+}
+
+function renderGraph() {
+  const def = S.modelDef;
+  const empty = document.getElementById('empty-state');
+
+  if (!def) {
+    if (S.cy) { S.cy.destroy(); S.cy = null; }
+    if (empty) empty.style.display = '';
+    return;
+  }
+  if (empty) empty.style.display = 'none';
+
+  const elements = buildElements(def, S.liveState, S.graphMode);
+
+  if (S.cy) { S.cy.destroy(); S.cy = null; }
+
+  S.cy = cytoscape({
+    container: document.getElementById('cy'),
+    elements,
+    style: graphStyle(),
+    layout: { name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30 },
+    minZoom: 0.2, maxZoom: 3,
+  });
+
+  // Tooltip on hover
+  const tooltip = document.getElementById('cy-tooltip');
+  S.cy.on('mouseover', 'node', e => {
+    const d = e.target.data();
+    let html = `<div class="tt-title">${d.name || d.label?.split('\n')[0] || ''}</div>`;
+    if (d.kind === 'stream') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
+    if (d.kind === 'status') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
+    if (d.kind === 'op') { const op = def.operations.find(o => o.name === d.name); if (op?.condition) html += `<div class="tt-row"><span class="tt-key">when</span><span>${condToStr(op.condition)}</span></div>`; }
+    tooltip.innerHTML = html;
+    tooltip.style.display = 'block';
+  });
+  S.cy.on('mousemove', 'node', e => {
+    const pos = e.renderedPosition || e.position;
+    const wrap = document.getElementById('cy-wrap');
+    const rect = wrap.getBoundingClientRect();
+    tooltip.style.left = `${e.originalEvent.clientX - rect.left + 12}px`;
+    tooltip.style.top = `${e.originalEvent.clientY - rect.top + 12}px`;
+  });
+  S.cy.on('mouseout', 'node', () => { tooltip.style.display = 'none'; });
+}
+
+function graphStyle() {
+  return [
+    { selector: 'node[kind="stream"]', style: { 'background-color': '#1f3a5f', 'border-color': '#58a6ff', 'border-width': 1.5, 'color': '#c9d1d9', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', width: 110, height: 44, 'padding': '6px' }},
+    { selector: 'node[kind="status"]', style: { 'background-color': '#0d2818', 'border-color': '#3fb950', 'border-width': 1.5, 'color': '#c9d1d9', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '90px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'ellipse', width: 90, height: 60, 'padding': '4px' }},
+    { selector: 'node[kind="status"][?violated]', style: { 'border-color': '#f85149', 'background-color': '#2d1b1b', 'color': '#f85149' }},
+    { selector: 'node[kind="op"]', style: { 'background-color': '#2b1f08', 'border-color': '#d29922', 'border-width': 1.5, 'color': '#e3b341', 'label': 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'Inter', sans-serif", 'font-size': 10, 'font-weight': 500, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', width: 120, height: 44, 'padding': '8px' }},
+    { selector: 'edge[kind="dataflow"]', style: { 'line-color': '#30363d', 'target-arrow-color': '#30363d', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
+    { selector: 'edge[kind="effect"]', style: { 'line-color': '#3fb950', 'target-arrow-color': '#3fb950', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5, label: 'data(label)', 'font-size': 9, color: '#8b949e' }},
+    { selector: 'edge[kind="condition"]', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
+    { selector: ':selected', style: { 'border-color': '#bc8cff', 'border-width': 2.5 }},
+  ];
+}
+
+function resetLayout() {
+  if (!S.cy) return;
+  S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30 }).run();
+}
+
+// ── Mode toggle ──────────────────────────────────────────────────────────────
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    S.graphMode = btn.dataset.mode;
+    if (S.modelDef) renderGraph();
+  });
+});
+
+// ── Inline value editing ─────────────────────────────────────────────────────
+function editStatus(name, current) {
+  const el = document.getElementById(`sv-${name}`);
+  const def = S.modelDef;
+  if (!el || !def) return;
+  const s = def.statuses.find(x => x.name === name);
+  let input;
+  if (s && s.ty?.Enum) {
+    input = document.createElement('select');
+    input.className = 'val-input';
+    s.ty.Enum.forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; if (v === current) o.selected = true; input.appendChild(o); });
+  } else {
+    input = document.createElement('input');
+    input.className = 'val-input';
+    input.value = current === 'null' ? '' : current;
+    input.placeholder = s?.ty === 'Bool' ? 'true/false' : 'value';
+  }
+  el.replaceWith(input);
+  input.focus();
+  const commit = async () => {
+    const val = input.value || 'false';
+    try { await apiFetch(`/api/models/${S.currentModel}/statuses/${name}`, { method: 'POST', body: JSON.stringify({ value: val }) }); }
+    catch (err) { console.warn('set status failed', err); }
+    // Restore display — will be updated by next WS message
+    const span = document.createElement('span');
+    span.id = `sv-${name}`;
+    span.className = `val-value ${valClass(val)}`;
+    span.textContent = val;
+    input.replaceWith(span);
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { input.replaceWith(el); } });
+  if (input.tagName === 'SELECT') input.addEventListener('change', commit);
+  input.addEventListener('blur', commit);
+}
+
+function editStream(name, current) {
+  const el = document.getElementById(`stv-${name}`);
+  if (!el) return;
+  const input = document.createElement('input');
+  input.className = 'val-input';
+  input.value = current === null ? '' : JSON.stringify(current);
+  input.placeholder = 'JSON value';
+  el.replaceWith(input);
+  input.focus();
+  const commit = async () => {
+    let parsed;
+    try { parsed = JSON.parse(input.value); } catch { parsed = input.value; }
+    try { await apiFetch(`/api/models/${S.currentModel}/streams/${name}`, { method: 'POST', body: JSON.stringify({ value: parsed }) }); }
+    catch (err) { console.warn('set stream failed', err); }
+    const span = document.createElement('span');
+    span.id = `stv-${name}`;
+    const val = JSON.stringify(parsed);
+    span.className = `val-value ${valClass(val)}`;
+    span.textContent = val;
+    input.replaceWith(span);
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { input.replaceWith(el); } });
+  input.addEventListener('blur', commit);
+}
+
+// ── Draggable floating panels ────────────────────────────────────────────────
+document.querySelectorAll('.fp-header').forEach(header => {
+  const panel = header.closest('.fp');
+  let dx = 0, dy = 0, startX = 0, startY = 0;
+  header.addEventListener('mousedown', e => {
+    e.preventDefault();
+    startX = e.clientX; startY = e.clientY;
+    const rect = panel.getBoundingClientRect();
+    dx = startX - rect.left; dy = startY - rect.top;
+    const onMove = e => {
+      const wrap = document.getElementById('cy-wrap');
+      const wr = wrap.getBoundingClientRect();
+      let x = e.clientX - wr.left - dx;
+      let y = e.clientY - wr.top - dy;
+      x = Math.max(0, Math.min(wr.width - panel.offsetWidth, x));
+      y = Math.max(0, Math.min(wr.height - panel.offsetHeight, y));
+      panel.style.left = x + 'px'; panel.style.top = y + 'px';
+      panel.style.bottom = 'auto';
+    };
+    const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  });
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+async function init() {
+  await loadModels();
+  // Auto-select first running model, or first model
+  const running = S.models.find(m => m.running);
+  const first = running || S.models[0];
+  if (first) selectModel(first.name);
+
+  // Poll model list every 5s to detect start/stop
+  setInterval(async () => {
+    const prev = JSON.stringify(S.models.map(m => ({ name: m.name, running: m.running })));
+    await loadModels();
+    const curr = JSON.stringify(S.models.map(m => ({ name: m.name, running: m.running })));
+    if (prev !== curr && S.currentModel) renderToolbar();
+  }, 5000);
+}
+
+init();
+</script>
+</body>
+</html>

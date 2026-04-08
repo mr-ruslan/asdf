@@ -83,6 +83,25 @@ impl ModelInstance {
         let path: QPath = crate::model::qpath(key);
         self.scope.resolve_stream(&path)?.get()
     }
+
+    /// Set a stream value by flat key (e.g. `"temperature"`).
+    pub fn set_stream(&self, key: &str, val: StreamValue) -> Result<(), RuntimeError> {
+        let path: QPath = crate::model::qpath(key);
+        self.scope
+            .resolve_stream(&path)
+            .ok_or_else(|| RuntimeError::StreamNotFound(key.to_owned()))?
+            .set(val);
+        Ok(())
+    }
+
+    /// Snapshot of all stream values (None means no value has been produced yet).
+    pub fn stream_snapshot(&self) -> HashMap<String, Option<StreamValue>> {
+        self.def
+            .streams
+            .keys()
+            .map(|k| (k.clone(), self.get_stream(k)))
+            .collect()
+    }
 }
 
 impl std::fmt::Debug for ModelInstance {
@@ -178,6 +197,21 @@ impl Interpreter {
     // Introspection
     // -----------------------------------------------------------------------
 
+    /// Iterate all model definitions (static, resolved).
+    pub fn definitions(&self) -> impl Iterator<Item = (&str, &ModelDef)> {
+        self.definitions.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// Get a single model definition by name.
+    pub fn definition(&self, name: &str) -> Option<&ModelDef> {
+        self.definitions.get(name)
+    }
+
+    /// Names of all currently running model instances.
+    pub fn running_models(&self) -> impl Iterator<Item = &str> {
+        self.instances.keys().map(String::as_str)
+    }
+
     pub fn get_status(&self, model: &str, key: &str) -> Option<StatusValue> {
         self.instances.get(model)?.get_status(key)
     }
@@ -191,6 +225,13 @@ impl Interpreter {
 
     pub fn get_stream(&self, model: &str, key: &str) -> Option<StreamValue> {
         self.instances.get(model)?.get_stream(key)
+    }
+
+    pub fn set_stream(&self, model: &str, key: &str, val: StreamValue) -> Result<(), RuntimeError> {
+        self.instances
+            .get(model)
+            .ok_or_else(|| RuntimeError::ModelNotFound(model.to_owned()))?
+            .set_stream(key, val)
     }
 
     pub fn instance(&self, model: &str) -> Option<Arc<ModelInstance>> {

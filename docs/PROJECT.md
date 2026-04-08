@@ -210,9 +210,39 @@ A REST and WebSocket API for external interaction:
 - **Modify** the model at runtime: add/remove streams, operations, goals; inject values into streams; start/stop processes; activate/deactivate goals; set non-functional requirements.
 - **Observe** real-time changes via WebSocket subscriptions.
 
-### UI (Future)
+### API Layer
 
-A visual graph editor showing streams, statuses, and operations as nodes with connecting edges. Real-time status indicators, goal editors, process monitors, and the ability to add new operations or modify the model visually.
+The `asdf-api` crate implements a Tokio/axum HTTP and WebSocket server that starts automatically alongside the CLI. It exposes:
+
+- `GET /api/models` — list all loaded model definitions
+- `GET /api/models/:name` — full static model structure (streams, statuses, operations, goals, tasks)
+- `GET /api/models/:name/state` — live runtime state snapshot (status values + stream values)
+- `POST /api/models/:name/statuses/:key` — inject a status value
+- `POST /api/models/:name/streams/:key` — inject a stream value
+- `POST /api/models/:name/start` / `stop` — lifecycle management
+- `GET /ws/:name` — WebSocket subscription for real-time state streaming (pushes on every status change)
+
+See [`docs/API.md`](API.md) for the full reference.
+
+### Web UI
+
+The `frontend/index.html` single-page application is embedded in the `asdf-api` binary at compile time and served at `GET /`. It provides:
+
+- **Moveable graph canvas** (Cytoscape.js) with two modes:
+  - **Dataflow** — stream nodes (blue) + operation nodes (amber) connected by I/O stream edges
+  - **Effects** — status nodes (green) + operation nodes connected by condition edges (dashed, blue) and effect edges (solid, green); violated status nodes turn red
+- **Live right panel** — status and stream values updated in real time via WebSocket
+- **Draggable floating panels** — Goals (with satisfaction indicator ✓/✗), Processes, Tasks
+- **Model switcher** — sidebar lists all loaded models with running indicator
+- **Inline value editing** — click the pencil icon to set any status or stream value
+- **Task activation** — start/stop model tasks from the toolbar
+
+### CLI (asdf-cli)
+
+The `asdf-cli` crate provides:
+- `clap`-based argument parsing (`FILES...`, `--task`, `--model`, `--no-repl`, `--host`, `--port`, `--config`)
+- Config loading: `./asdf.toml` → `~/.config/asdf/config.toml` → defaults
+- REPL (via `rustyline`) with commands: `/models`, `/start`, `/stop`, `/get`, `/set`, `/goal`, `/task`, `/help`, `/quit`
 
 ## Execution Flow
 

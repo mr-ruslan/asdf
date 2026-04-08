@@ -7,6 +7,7 @@ model temperature_monitor {
     operation poll_temperature {
         out: [raw_temperature]
         code: python @ {:
+            ()
             import random
             return round(random.uniform(18.0, 35.0), 1)
         :}

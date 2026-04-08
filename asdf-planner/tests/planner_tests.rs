@@ -15,7 +15,10 @@ use asdf_planner::planner::SimplePlanner;
 // ---------------------------------------------------------------------------
 
 fn snap(pairs: &[(&str, StatusValue)]) -> HashMap<String, StatusValue> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 fn eq_goal(status: &str, val: StatusValue) -> GoalDef {
@@ -91,7 +94,11 @@ fn test_plan_one_op() {
     let planner = SimplePlanner;
     let state = snap(&[("monitor_up", StatusValue::Bool(false))]);
     let goal = eq_goal("monitor_up", StatusValue::Bool(true));
-    let ops = vec![op_with_effect("restart", "monitor_up", StatusValue::Bool(true))];
+    let ops = vec![op_with_effect(
+        "restart",
+        "monitor_up",
+        StatusValue::Bool(true),
+    )];
 
     let plan = planner.plan(state, &goal, &ops).unwrap();
     assert_eq!(plan.len(), 1);

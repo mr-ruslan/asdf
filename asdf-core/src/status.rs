@@ -244,6 +244,14 @@ impl StatusState {
     pub fn keys(&self) -> impl Iterator<Item = &str> {
         self.nodes.keys().map(String::as_str)
     }
+
+    /// Map of key → type for all status nodes (used by the API/UI).
+    pub fn node_types(&self) -> HashMap<String, StatusType> {
+        self.nodes
+            .iter()
+            .map(|(k, n)| (k.clone(), n.ty.clone()))
+            .collect()
+    }
 }
 
 impl std::fmt::Debug for StatusState {

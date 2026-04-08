@@ -51,7 +51,10 @@ fn test_str_round_trip() {
         round_trip(Value::Str("hello world".into())),
         Value::Str("hello world".into())
     );
-    assert_eq!(round_trip(Value::Str(String::new())), Value::Str(String::new()));
+    assert_eq!(
+        round_trip(Value::Str(String::new())),
+        Value::Str(String::new())
+    );
 }
 
 #[test]
