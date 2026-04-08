@@ -21,6 +21,7 @@ use crate::ast::{
     self, ComparisonOp, EffectValue, Literal, LogicExpr, ModelMember, OperationField, Program,
     StatusValue as AstStatusValue, TaskStatement, TopLevelDecl,
 };
+use crate::preprocessor::InlineBlock;
 
 // ---------------------------------------------------------------------------
 // Public entry point
@@ -31,7 +32,10 @@ use crate::ast::{
 /// Nested models are pulled out into the map using dotted names
 /// (e.g. `outer.inner`). Inheritance is NOT resolved here — call
 /// [`asdf_core::import::resolve_inheritance`] afterwards.
-pub fn load_program(program: &Program) -> Result<HashMap<String, ModelDef>, RuntimeError> {
+pub fn load_program(
+    program: &Program,
+    inline_blocks: &[InlineBlock],
+) -> Result<HashMap<String, ModelDef>, RuntimeError> {
     let mut defs: HashMap<String, ModelDef> = HashMap::new();
 
     // Collect all top-level model declarations.
@@ -44,7 +48,7 @@ pub fn load_program(program: &Program) -> Result<HashMap<String, ModelDef>, Runt
 
     // Build each top-level model.
     for (name, decl) in &ast_models {
-        let model = build_model(decl, None, &ast_models)?;
+        let model = build_model(decl, None, &ast_models, inline_blocks)?;
         // Extract nested models into the flat map.
         collect_nested(&model, &mut defs);
         defs.insert(name.clone(), model);
@@ -72,6 +76,7 @@ fn build_model(
     decl: &ast::ModelDecl,
     _prefix: Option<&str>,
     _all: &HashMap<String, &ast::ModelDecl>,
+    inline_blocks: &[InlineBlock],
 ) -> Result<ModelDef, RuntimeError> {
     let mut def = ModelDef {
         name: decl.name.clone(),
@@ -129,7 +134,7 @@ fn build_model(
             }
 
             ModelMember::Operation(op) => {
-                let op_def = build_operation(op, &status_types)?;
+                let op_def = build_operation(op, &status_types, inline_blocks)?;
                 def.operations.insert(op.name.clone(), op_def);
             }
 
@@ -154,7 +159,7 @@ fn build_model(
             }
 
             ModelMember::Model(nested) => {
-                let nested_def = build_model(nested, Some(&decl.name), _all)?;
+                let nested_def = build_model(nested, Some(&decl.name), _all, inline_blocks)?;
                 def.nested.insert(nested.name.clone(), nested_def);
             }
         }
@@ -214,6 +219,7 @@ fn build_status_type(ty: &ast::StatusType) -> StatusType {
 fn build_operation(
     decl: &ast::OperationDecl,
     status_types: &HashMap<String, StatusType>,
+    inline_blocks: &[InlineBlock],
 ) -> Result<OperationDef, RuntimeError> {
     let mut inputs: Vec<QPath> = Vec::new();
     let mut outputs: Vec<QPath> = Vec::new();
@@ -256,7 +262,7 @@ fn build_operation(
                 }
             }
             OperationField::Code(c) => {
-                code = Some(build_code_ref(c));
+                code = Some(build_code_ref(c, inline_blocks));
             }
             OperationField::Spec(entries) => {
                 for e in entries {
@@ -277,7 +283,7 @@ fn build_operation(
     })
 }
 
-fn build_code_ref(c: &ast::CodeRef) -> CodeRef {
+fn build_code_ref(c: &ast::CodeRef, inline_blocks: &[InlineBlock]) -> CodeRef {
     match c {
         ast::CodeRef::BackendUri { backend, uri } => CodeRef::BackendUri {
             backend: backend.clone(),
@@ -286,10 +292,19 @@ fn build_code_ref(c: &ast::CodeRef) -> CodeRef {
         ast::CodeRef::Inline {
             backend,
             inline_ref,
-        } => CodeRef::Inline {
-            backend: backend.clone(),
-            code: inline_ref.clone(),
-        },
+        } => {
+            // Resolve __inline_N placeholder to the actual code content.
+            let code = inline_ref
+                .strip_prefix("__inline_")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|n| inline_blocks.get(n))
+                .map(|b| b.content.clone())
+                .unwrap_or_else(|| inline_ref.clone());
+            CodeRef::Inline {
+                backend: backend.clone(),
+                code,
+            }
+        }
         ast::CodeRef::Named(n) => CodeRef::Named(n.clone()),
     }
 }

@@ -24,7 +24,7 @@ use tracing_subscriber::EnvFilter;
 
 use asdf_api::{ApiConfig, ApiServer};
 use asdf_core::runtime::Interpreter;
-use asdf_parser::{loader, parser};
+use asdf_parser::{loader, parser, preprocessor};
 use asdf_planner::planner::SimplePlanner;
 
 use config::AsdfConfig;
@@ -96,9 +96,11 @@ async fn main() -> anyhow::Result<()> {
     for path in &cli.files {
         let src =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let ast = parser::parse(&src)
+        let pre = preprocessor::preprocess(&src)
+            .map_err(|e| anyhow::anyhow!("preprocess error in {}: {e}", path.display()))?;
+        let ast = parser::parse(&pre.source)
             .map_err(|e| anyhow::anyhow!("parse error in {}: {e}", path.display()))?;
-        let defs = loader::load_program(&ast)
+        let defs = loader::load_program(&ast, &pre.inline_blocks)
             .map_err(|e| anyhow::anyhow!("load error in {}: {e}", path.display()))?;
         info!(file = %path.display(), models = defs.len(), "loaded");
         all_defs.extend(defs);

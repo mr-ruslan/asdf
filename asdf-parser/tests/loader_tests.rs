@@ -5,7 +5,7 @@ use asdf_parser::{loader, parser, preprocessor};
 fn load_str(src: &str) -> asdf_core::model::ModelDef {
     let pre = preprocessor::preprocess(src).unwrap();
     let prog = parser::parse(&pre.source).unwrap();
-    let mut defs = loader::load_program(&prog).unwrap();
+    let mut defs = loader::load_program(&prog, &pre.inline_blocks).unwrap();
     assert!(!defs.is_empty(), "expected at least one model");
     defs.drain().next().unwrap().1
 }
@@ -15,7 +15,7 @@ fn test_load_simple_monitor() {
     let src = std::fs::read_to_string("../examples/02_simple_monitor.asdf").unwrap();
     let pre = preprocessor::preprocess(&src).unwrap();
     let prog = parser::parse(&pre.source).unwrap();
-    let defs = loader::load_program(&prog).unwrap();
+    let defs = loader::load_program(&prog, &pre.inline_blocks).unwrap();
 
     let model = &defs["temperature_monitor"];
     assert_eq!(model.name, "temperature_monitor");
@@ -26,6 +26,20 @@ fn test_load_simple_monitor() {
     assert!(model.processes.contains_key("poller"));
     assert!(model.processes.contains_key("printer"));
     assert!(model.tasks.contains_key("main"));
+
+    // Verify inline code is resolved to actual content, not placeholder.
+    use asdf_core::operation::CodeRef;
+    let poll_op = &model.operations["poll_temperature"];
+    if let Some(CodeRef::Inline { backend, code }) = &poll_op.code {
+        assert_eq!(backend, "python");
+        assert!(
+            !code.starts_with("__inline_"),
+            "inline code was not resolved: {code:?}"
+        );
+        assert!(code.contains("random"), "unexpected code content: {code:?}");
+    } else {
+        panic!("expected Inline CodeRef for poll_temperature");
+    }
 }
 
 #[test]
@@ -33,7 +47,7 @@ fn test_load_adaptive_monitor() {
     let src = std::fs::read_to_string("../examples/03_adaptive_monitor.asdf").unwrap();
     let pre = preprocessor::preprocess(&src).unwrap();
     let prog = parser::parse(&pre.source).unwrap();
-    let defs = loader::load_program(&prog).unwrap();
+    let defs = loader::load_program(&prog, &pre.inline_blocks).unwrap();
 
     let model = &defs["adaptive_monitor"];
     assert!(model.statuses.contains_key("monitor_up"));

@@ -37,3 +37,4 @@ target/criterion/
 
 # Docker
 docker-compose.override.yml
+asdf.toml
