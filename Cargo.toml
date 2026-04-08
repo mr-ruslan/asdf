@@ -50,6 +50,7 @@ tower-http = { version = "0.6", features = ["trace", "cors"] }
 tonic = "0.13"
 prost = "0.13"
 tonic-build = "0.13"
+tokio-stream = "0.1"
 
 # HTTP client
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
@@ -60,6 +61,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 
 # Configuration
 toml = "0.8"
+
+# Collections
+indexmap = { version = "2", features = ["serde"] }
 
 # Testing
 proptest = "1"

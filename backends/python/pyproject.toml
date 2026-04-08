@@ -1,0 +1,16 @@
+[project]
+name = "asdf-python-backend"
+version = "0.1.0"
+description = "Python execution backend for ASDF"
+requires-python = ">=3.11"
+dependencies = [
+    "grpcio>=1.68",
+    "grpcio-tools>=1.68",
+]
+
+[project.scripts]
+asdf-python-backend = "asdf_python_backend.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

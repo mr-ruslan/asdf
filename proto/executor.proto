@@ -2,46 +2,157 @@ syntax = "proto3";
 
 package asdf.executor;
 
+// ---------------------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------------------
+
+// Implemented by each language/URI backend. ASDF is the client.
 service Executor {
-    rpc Register(BackendInfo) returns (Ack);
+    // Called on connect: ASDF queries the backend for its capabilities.
+    rpc GetInfo(Empty) returns (BackendInfo);
+    // Synchronous execution — returns when the function returns.
     rpc Execute(ExecutionRequest) returns (ExecutionResult);
+    // Streaming execution — yields ExecutionOutput messages.
+    // Each yield from the function produces is_final=false.
+    // The function return value produces the final is_final=true message.
     rpc StreamExecute(ExecutionRequest) returns (stream ExecutionOutput);
+    // Cancel a running task by ID.
     rpc Terminate(TaskId) returns (Ack);
 }
 
+// ---------------------------------------------------------------------------
+// Handshake
+// ---------------------------------------------------------------------------
+
+message Empty {}
+
+// Returned by GetInfo. Describes what the backend supports.
 message BackendInfo {
-    repeated string schemes = 1;
-    string version = 2;
-    map<string, string> capabilities = 3;
-    map<string, string> config = 4;
+    // Wire protocol version. Currently "1".
+    string protocol_version = 1;
+    // URI schemes handled by this backend (e.g. ["python", "py"]).
+    repeated string schemes = 2;
+    // Backend runtime version (e.g. "3.11.2" for CPython).
+    string runtime_version = 3;
+    // Standard types supported in version 1:
+    //   null, bool, int, float, str, bytes, list, record
+    // Values whose types are not listed here are transported as CustomValue.
+    repeated string supported_types = 4;
+    // Freeform capability flags (e.g. {"streaming": "true"}).
+    map<string, string> capabilities = 5;
+}
+
+// ---------------------------------------------------------------------------
+// Typed values
+// ---------------------------------------------------------------------------
+
+// Null sentinel (absence of a value).
+message NullValue {}
+
+// Ordered list of values.
+message ListValue {
+    repeated Value items = 1;
+}
+
+// Named fields (dict / struct).
+message RecordValue {
+    map<string, Value> fields = 1;
+}
+
+// Opaque backend-specific value.
+//
+// Used when the value's type is NOT in the backend's supported_types list —
+// for example, a numpy array when the backend has not declared "numpy.ndarray"
+// as a standard type. The backend serialises the value into `data` using its
+// own encoding and annotates it with `type` so a receiving backend of the
+// same kind can decode it.
+//
+// Also enables single-backend chain operations: a backend can produce a
+// CustomValue that it immediately consumes on the next call, without ASDF
+// ever needing to parse the bytes.
+message CustomValue {
+    // Backend-specific type identifier (e.g. "numpy.ndarray", "pandas.DataFrame").
+    string type = 1;
+    // Opaque serialised payload — format is defined by the backend.
+    bytes data = 2;
+}
+
+// Typed value transported between ASDF and a backend.
+//
+// cache_ref: instead of serialising the full value, ASDF may send the ID that
+// the backend previously assigned to an output (returned in cache_ids).  The
+// backend looks the ID up in its local cache, retrieving the native object
+// directly.  This skips proto serialisation/deserialisation for large or
+// non-serialisable values (e.g. open file handles, GPU tensors).
+message Value {
+    oneof kind {
+        NullValue   null_value   = 1;
+        bool        bool_value   = 2;
+        int64       int_value    = 3;
+        double      float_value  = 4;
+        string      str_value    = 5;
+        bytes       bytes_value  = 6;
+        ListValue   list_value   = 7;
+        RecordValue record_value = 8;
+        CustomValue custom_value = 9;
+        // Reference to a value cached on the target backend.
+        string      cache_ref    = 10;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------
+
+enum CodeSourceType {
+    // backend:"uri" reference — the URI is resolved by the backend.
+    REFERENCE = 0;
+    // Inline code — the uri field contains the source code itself.
+    INLINE = 1;
+    // Named fragment registered on the backend.
+    FRAGMENT = 2;
 }
 
 message ExecutionRequest {
-    string backend = 1;
+    // Identifier of the registered backend (e.g. "python-1").
+    string backend_id = 1;
+    // Function name / URI / inline code depending on source_type.
     string uri = 2;
     CodeSourceType source_type = 3;
-    bytes input_data = 4;
+    // Named input values.
+    map<string, Value> inputs = 4;
+    // Runtime environment variables.
     map<string, string> env = 5;
+    // Backend-specific execution config.
     map<string, string> config = 6;
-}
-
-enum CodeSourceType {
-    REFERENCE = 0;
-    INLINE = 1;
-    FRAGMENT = 2;
 }
 
 message ExecutionResult {
     bool success = 1;
-    bytes output_data = 2;
+    // Named output values.
+    map<string, Value> outputs = 2;
+    // Status effect updates: status_name → new_value (as string).
     map<string, string> effects = 3;
     string error = 4;
+    // Cache IDs assigned to outputs by the backend.
+    // ASDF may use these as cache_ref inputs on subsequent calls to the same
+    // backend, avoiding re-serialisation of large or complex values.
+    map<string, string> cache_ids = 5;
 }
 
+// One message per yield (is_final=false) or return (is_final=true).
 message ExecutionOutput {
-    bytes data = 1;
+    // Named output values for this update or final result.
+    map<string, Value> outputs = 1;
+    // True on the last message (function return), false for intermediate yields.
     bool is_final = 2;
+    // Cache IDs for the final outputs. Only populated when is_final=true.
+    map<string, string> cache_ids = 3;
 }
+
+// ---------------------------------------------------------------------------
+// Control
+// ---------------------------------------------------------------------------
 
 message TaskId {
     string id = 1;

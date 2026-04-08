@@ -1,4 +1,9 @@
+pub mod error;
+pub mod import;
 pub mod model;
 pub mod operation;
+pub mod process;
+pub mod runtime;
+pub mod scope;
 pub mod status;
 pub mod stream;

@@ -54,10 +54,12 @@ dependencies = [
 name = "asdf-core"
 version = "0.1.0"
 dependencies = [
+ "indexmap",
  "petgraph",
  "proptest",
  "serde",
  "thiserror",
+ "tokio",
  "tracing",
 ]
 
@@ -66,9 +68,11 @@ name = "asdf-executor"
 version = "0.1.0"
 dependencies = [
  "asdf-core",
+ "indexmap",
  "prost",
  "thiserror",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tonic-build",
  "tracing",
@@ -79,6 +83,7 @@ name = "asdf-parser"
 version = "0.1.0"
 dependencies = [
  "asdf-core",
+ "indexmap",
  "pest",
  "pest_derive",
  "proptest",

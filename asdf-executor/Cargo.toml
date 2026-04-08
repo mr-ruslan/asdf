@@ -10,8 +10,10 @@ asdf-core = { workspace = true }
 tonic = { workspace = true }
 prost = { workspace = true }
 tokio = { workspace = true }
+tokio-stream = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+indexmap = { workspace = true }
 
 [build-dependencies]
 tonic-build = { workspace = true }
