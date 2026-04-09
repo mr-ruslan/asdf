@@ -205,6 +205,9 @@ pub struct ProcessContext {
     pub output_log: Arc<tokio::sync::Mutex<std::collections::VecDeque<String>>>,
     /// Phase sender — updated as statements execute.
     pub phase_tx: Arc<watch::Sender<ProcessPhase>>,
+    /// Incremented on every stream write — lets the WS push updates without
+    /// conflating stream-change notifications with status-change events.
+    pub stream_seq: Arc<watch::Sender<u64>>,
 }
 
 impl ProcessContext {
@@ -269,21 +272,21 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                         if ctx.is_stopped() {
                             return;
                         }
-                        pos = ctx.status.event_head().latest();
-                    } else {
-                        ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
-                        let stop_fut = ctx.stop_notify.notified();
-                        tokio::pin!(stop_fut);
-                        if ctx.is_stopped() {
-                            return;
+                    }
+                    // Always wait for the next status change before re-evaluating.
+                    // This gives "fire on each change" semantics rather than spin-while-true.
+                    ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
+                    let stop_fut = ctx.stop_notify.notified();
+                    tokio::pin!(stop_fut);
+                    if ctx.is_stopped() {
+                        return;
+                    }
+                    tokio::select! {
+                        new_pos = pos.changed() => {
+                            pos = new_pos.latest();
                         }
-                        tokio::select! {
-                            new_pos = pos.changed() => {
-                                pos = new_pos.latest();
-                            }
-                            _ = &mut stop_fut => {
-                                return;
-                            }
+                        _ = &mut stop_fut => {
+                            return;
                         }
                     }
                 }
@@ -306,6 +309,11 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                 let result = run_operation(&op, &ctx).await;
                 apply_effects(&result, &ctx.status);
                 apply_outputs(&result, &ctx.scope);
+
+                // Notify WS that stream values changed (separate from status events).
+                if !result.outputs.is_empty() {
+                    ctx.stream_seq.send_modify(|v| *v = v.wrapping_add(1));
+                }
 
                 // Forward stdout to the shared output log, tagged with op name.
                 if !result.stdout.is_empty() {
@@ -354,10 +362,10 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
     let mut inputs: HashMap<String, StreamValue> = HashMap::new();
     for path in &op.inputs {
         let key = path.last().cloned().unwrap_or_default();
-        if let Some(stream) = ctx.scope.resolve_stream(path) {
-            if let Some(val) = stream.get() {
-                inputs.insert(key, val);
-            }
+        if let Some(stream) = ctx.scope.resolve_stream(path)
+            && let Some(val) = stream.get()
+        {
+            inputs.insert(key, val);
         }
     }
 
@@ -394,11 +402,34 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
         effects = resolve_effects(&op.effects);
     }
 
+    // Remap backend output keys to declared output stream names.
+    // Python `return x` yields `{"result": x}`. Map positionally when the
+    // backend returns a single "result" key and the op declares one output.
+    let outputs = remap_outputs(outcome.outputs, &op.outputs);
+
     OperationResult {
         effects,
-        outputs: outcome.outputs,
+        outputs,
         stdout: outcome.stdout,
     }
+}
+
+/// Map backend output keys to declared stream names where possible.
+///
+/// The Python backend returns `{"result": value}` for a plain `return`.
+/// We remap that to the operation's single declared output name so the
+/// stream write resolves correctly.
+fn remap_outputs(
+    mut raw: HashMap<String, StreamValue>,
+    declared: &[crate::model::QPath],
+) -> HashMap<String, StreamValue> {
+    if raw.len() == 1 && declared.len() == 1
+        && let Some(val) = raw.remove("result")
+    {
+        let key = declared[0].last().cloned().unwrap_or_default();
+        raw.insert(key, val);
+    }
+    raw
 }
 
 fn mock_result(op: &Arc<OperationDef>) -> OperationResult {

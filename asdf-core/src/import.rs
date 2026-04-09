@@ -95,12 +95,14 @@ fn merge(mut parent: ModelDef, child: ModelDef) -> ModelDef {
     }
     // Bindings are additive.
     parent.bindings.extend(child.bindings);
+    parent.distinct_bindings.extend(child.distinct_bindings);
 
     ModelDef {
         name: child.name,
         parent: None, // inheritance already applied
         imports: parent.imports,
         bindings: parent.bindings,
+        distinct_bindings: parent.distinct_bindings,
         streams: parent.streams,
         statuses: parent.statuses,
         operations: parent.operations,

@@ -71,6 +71,7 @@ fn make_ctx(status: Arc<StatusState>) -> ProcessContext {
         stop_notify: Arc::new(tokio::sync::Notify::new()),
         output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
         phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
+        stream_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
     }
 }
 
@@ -174,6 +175,7 @@ fn test_process_stops_on_flag() {
             stop_notify: Arc::new(tokio::sync::Notify::new()),
             output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
             phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
+            stream_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
         };
 
         // Loop with a delay. Stop flag set externally should abort the loop quickly.

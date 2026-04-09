@@ -47,13 +47,13 @@ struct StatusEntry {
 fn parse_per_op_output(lines: &[String]) -> HashMap<String, Vec<String>> {
     let mut map: HashMap<String, Vec<String>> = HashMap::new();
     for line in lines {
-        if let Some(rest) = line.strip_prefix('[') {
-            if let Some(idx) = rest.find(']') {
-                let op = &rest[..idx];
-                let content = rest[idx + 1..].trim_start_matches(' ');
-                map.entry(op.to_owned()).or_default().push(content.to_owned());
-                continue;
-            }
+        if let Some(rest) = line.strip_prefix('[')
+            && let Some(idx) = rest.find(']')
+        {
+            let op = &rest[..idx];
+            let content = rest[idx + 1..].trim_start_matches(' ');
+            map.entry(op.to_owned()).or_default().push(content.to_owned());
+            continue;
         }
         map.entry("_".to_owned()).or_default().push(line.clone());
     }
@@ -102,14 +102,15 @@ pub async fn ws_handler(
 }
 
 async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
-    let (instance, mut event_pos) = {
+    let (instance, mut event_pos, mut stream_seq_rx) = {
         let interp = state.read().await;
         let Some(inst) = interp.instance(&model_name) else {
             warn!(model = %model_name, "WS: model not running — closing");
             return;
         };
         let pos = inst.status.event_head().latest();
-        (inst, pos)
+        let seq_rx = inst.stream_seq_rx();
+        (inst, pos, seq_rx)
     };
 
     debug!(model = %model_name, "WS client connected");
@@ -166,6 +167,12 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
         tokio::select! {
             new_pos = event_pos.changed() => {
                 event_pos = new_pos.latest();
+                let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
+                if sender.send(Message::Text(msg.into())).await.is_err() {
+                    break;
+                }
+            }
+            Ok(()) = stream_seq_rx.changed() => {
                 let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
                 if sender.send(Message::Text(msg.into())).await.is_err() {
                     break;

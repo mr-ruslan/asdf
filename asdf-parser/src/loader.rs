@@ -114,6 +114,18 @@ fn build_model(
             }
 
             ModelMember::Stream(s) => {
+                // Check for pipe-derived streams (e.g. `bar |> distinct()`) and
+                // record them in distinct_bindings so the runtime can wire them up.
+                if let Some(ast::StreamExpr::Pipe(base, stages)) = &s.expr
+                    && let ast::StreamExpr::Ref(src_id) = base.as_ref()
+                    && stages.len() == 1
+                    && stages[0].func.name == "distinct"
+                    && stages[0].func.args.is_empty()
+                {
+                    def.distinct_bindings
+                        .push((vec![s.name.clone()], src_id.parts.clone()));
+                }
+
                 let decl_s = StreamDecl {
                     name: s.name.clone(),
                     ty: build_stream_type(&s.ty),
@@ -163,6 +175,22 @@ fn build_model(
                 def.nested.insert(nested.name.clone(), nested_def);
             }
         }
+    }
+
+    // Auto-declare `<stream>.ready: Bool = false` for every stream so that:
+    // - The API includes them in the model structure (UI can show them)
+    // - Process `on(<stream>.ready == 1)` conditions work out of the box
+    // - The runtime StatusState is populated automatically via the normal path
+    for sname in def.streams.keys().cloned().collect::<Vec<_>>() {
+        let ready_name = format!("{sname}.ready");
+        def.statuses.insert(
+            ready_name.clone(),
+            asdf_core::model::StatusDecl {
+                name: ready_name,
+                ty: StatusType::Bool,
+                default: Some(StatusValue::Bool(false)),
+            },
+        );
     }
 
     Ok(def)

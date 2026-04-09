@@ -64,6 +64,9 @@ pub struct ModelInstance {
     stop_notify: Arc<Notify>,
     /// Accumulated stdout lines from all operations (capped at 200).
     pub output_log: Arc<Mutex<VecDeque<String>>>,
+    /// Incremented whenever any stream value changes — WS subscribes to this
+    /// instead of the status event chain so stream-only updates push immediately.
+    pub stream_seq: Arc<watch::Sender<u64>>,
     /// Live process phase receivers keyed by process name.
     pub process_phases: HashMap<String, watch::Receiver<ProcessPhase>>,
     _process_handles: Vec<JoinHandle<()>>,
@@ -115,6 +118,11 @@ impl ModelInstance {
             .iter()
             .map(|(name, rx)| (name.clone(), rx.borrow().as_str()))
             .collect()
+    }
+
+    /// Subscribe to stream-change notifications.
+    pub fn stream_seq_rx(&self) -> watch::Receiver<u64> {
+        self.stream_seq.subscribe()
     }
 
     /// Copy the output log into a Vec (most recent lines, up to `limit`).
@@ -302,7 +310,8 @@ impl Interpreter {
         );
 
         // --- Wire stream bindings ---
-        spawn_binding_tasks(&def, &scope);
+        let stream_seq = Arc::new(watch::channel(0u64).0);
+        spawn_binding_tasks(&def, &scope, &status, Arc::clone(&stream_seq));
 
         let stopped = Arc::new(AtomicBool::new(false));
         let stop_notify = Arc::new(Notify::new());
@@ -315,6 +324,7 @@ impl Interpreter {
             stopped,
             stop_notify,
             output_log,
+            stream_seq,
             process_phases: HashMap::new(),
             _process_handles: Vec::new(),
             _goal_handles: Vec::new(),
@@ -367,6 +377,7 @@ impl Interpreter {
                 stop_notify: Arc::clone(&stop_notify),
                 output_log: Arc::clone(&instance.output_log),
                 phase_tx: Arc::new(phase_tx),
+                stream_seq: Arc::clone(&instance.stream_seq),
             };
             let handle = tokio::spawn(execute_process(proc_def, ctx));
             process_handles.push(handle);
@@ -399,6 +410,7 @@ impl Interpreter {
                 Arc::clone(&instance.output_log),
                 Arc::clone(&stopped),
                 Arc::clone(&stop_notify),
+                Arc::clone(&instance.stream_seq),
             ));
             goal_handles.push(handle);
             debug!(model = model_name, goal = goal_name, "goal monitor spawned");
@@ -412,6 +424,7 @@ impl Interpreter {
             stopped: Arc::clone(&stopped),
             stop_notify: Arc::clone(&stop_notify),
             output_log: Arc::clone(&instance.output_log),
+            stream_seq: Arc::clone(&instance.stream_seq),
             process_phases,
             _process_handles: process_handles,
             _goal_handles: goal_handles,
@@ -465,7 +478,12 @@ fn build_scope(
 // Stream binding propagation
 // ---------------------------------------------------------------------------
 
-fn spawn_binding_tasks(def: &ModelDef, scope: &Arc<Scope>) {
+fn spawn_binding_tasks(
+    def: &ModelDef,
+    scope: &Arc<Scope>,
+    status: &Arc<StatusState>,
+    stream_seq: Arc<watch::Sender<u64>>,
+) {
     for (lhs_path, rhs_path) in &def.bindings {
         let Some(lhs_stream) = scope.resolve_stream(lhs_path) else {
             warn!(path = %lhs_path.join("."), "binding: lhs stream not found");
@@ -475,14 +493,58 @@ fn spawn_binding_tasks(def: &ModelDef, scope: &Arc<Scope>) {
             warn!(path = %rhs_path.join("."), "binding: rhs stream not found");
             continue;
         };
-        tokio::spawn(propagate_stream(rhs_stream, lhs_stream));
+        tokio::spawn(propagate_stream(rhs_stream, lhs_stream, Arc::clone(&stream_seq)));
+    }
+
+    for (lhs_path, rhs_path) in &def.distinct_bindings {
+        let dst_name = lhs_path.last().cloned().unwrap_or_default();
+        let Some(lhs_stream) = scope.resolve_stream(lhs_path) else {
+            warn!(path = %lhs_path.join("."), "distinct binding: dst stream not found");
+            continue;
+        };
+        let Some(rhs_stream) = scope.resolve_stream(rhs_path) else {
+            warn!(path = %rhs_path.join("."), "distinct binding: src stream not found");
+            continue;
+        };
+        tokio::spawn(propagate_stream_distinct(
+            rhs_stream,
+            lhs_stream,
+            Arc::clone(status),
+            dst_name,
+            Arc::clone(&stream_seq),
+        ));
     }
 }
 
-async fn propagate_stream(src: StreamRef, dst: StreamRef) {
+async fn propagate_stream(src: StreamRef, dst: StreamRef, stream_seq: Arc<watch::Sender<u64>>) {
     loop {
         if let Some(val) = src.get() {
             dst.set(val);
+            stream_seq.send_modify(|v| *v = v.wrapping_add(1));
+        }
+        tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Propagate `src → dst` only when the value changes (distinct semantics).
+/// Sets `<dst_name>.ready = true` in status to fire the ChangeEvent so
+/// `on(...)` conditions in processes wake on each genuinely new value.
+async fn propagate_stream_distinct(
+    src: StreamRef,
+    dst: StreamRef,
+    status: Arc<StatusState>,
+    dst_name: String,
+    stream_seq: Arc<watch::Sender<u64>>,
+) {
+    let ready_key = format!("{dst_name}.ready");
+    let mut prev: Option<StreamValue> = None;
+    loop {
+        if let Some(val) = src.get() && Some(&val) != prev.as_ref() {
+            dst.set(val.clone());
+            prev = Some(val);
+            stream_seq.send_modify(|v| *v = v.wrapping_add(1));
+            // Fire status ChangeEvent so `on(...)` conditions re-check.
+            let _ = status.set(&ready_key, crate::status::StatusValue::Bool(true));
         }
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
     }
@@ -503,6 +565,7 @@ async fn run_goal_monitor(
     output_log: Arc<Mutex<VecDeque<String>>>,
     stopped: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
+    stream_seq: Arc<watch::Sender<u64>>,
 ) {
     info!(goal = %goal.name, "goal monitor active");
 
@@ -542,6 +605,7 @@ async fn run_goal_monitor(
                             stop_notify: Arc::clone(&stop_notify),
                             output_log: Arc::clone(&output_log),
                             phase_tx: Arc::new(phase_tx),
+                            stream_seq: Arc::clone(&stream_seq),
                         };
 
                         let result = crate::process::run_operation_pub(&op, &ctx).await;

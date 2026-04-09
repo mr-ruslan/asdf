@@ -6,6 +6,7 @@ pub mod ws;
 use axum::Router;
 use axum::routing::{get, post};
 use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
 
@@ -31,5 +32,6 @@ pub fn build_router(state: AppState, index_html: &'static str) -> Router {
             get(move || async move { axum::response::Html(index_html) }),
         )
         .merge(api)
+        .layer(TraceLayer::new_for_http())
         .layer(CorsLayer::permissive())
 }

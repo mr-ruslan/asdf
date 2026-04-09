@@ -37,4 +37,7 @@ target/criterion/
 
 # Docker
 docker-compose.override.yml
+
+# ASDF locals
+logs/
 asdf.toml

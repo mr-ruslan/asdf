@@ -31,11 +31,35 @@ struct FileWriter(std::sync::Arc<std::sync::Mutex<std::io::BufWriter<std::fs::Fi
 
 impl std::io::Write for FileWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().write(buf)
+        let clean = strip_ansi(buf);
+        self.0.lock().unwrap().write_all(&clean)?;
+        Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
         self.0.lock().unwrap().flush()
     }
+}
+
+/// Strip ANSI/VT100 CSI escape sequences (e.g. `\x1b[32m`) from a byte buffer.
+fn strip_ansi(buf: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(buf.len());
+    let mut i = 0;
+    while i < buf.len() {
+        // CSI sequence: ESC [ <params> <final-byte A-Za-z>
+        if buf[i] == 0x1b && i + 1 < buf.len() && buf[i + 1] == b'[' {
+            i += 2;
+            while i < buf.len() && !buf[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            if i < buf.len() {
+                i += 1; // skip final byte
+            }
+        } else {
+            out.push(buf[i]);
+            i += 1;
+        }
+    }
+    out
 }
 
 impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for FileWriter {
@@ -47,6 +71,12 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for FileWriter {
 
 impl FileWriter {
     fn open(path: &str) -> anyhow::Result<Self> {
+        if let Some(parent) = std::path::Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| anyhow::anyhow!("cannot create log dir {}: {e}", parent.display()))?;
+        }
         let f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

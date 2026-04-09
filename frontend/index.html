@@ -150,6 +150,9 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .val-value.bool-true { color: var(--green); }
 .val-value.bool-false { color: var(--red); }
 .val-value.null { color: var(--muted); font-style: italic; }
+.stream-badge { font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 8px; letter-spacing: .4px; flex-shrink: 0; }
+.stream-ready { background: #0d2a0d; color: var(--green); border: 1px solid #1a4a1a; }
+.stream-null  { background: transparent; color: var(--border); border: 1px solid var(--border); }
 .val-edit { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0; transition: opacity .15s; }
 .val-item:hover .val-edit { opacity: 1; }
 .val-edit:hover { color: var(--accent); background: var(--panel2); }
@@ -337,6 +340,7 @@ function connectWS(model) {
     } catch {}
   };
   ws.onclose = () => {
+    if (ws !== S.ws) return; // intentionally replaced — skip retry
     setWsDot(false);
     if (S.currentModel === model) {
       const delay = Math.min(2000 * Math.pow(1.5, S.wsRetry++), 30000);
@@ -404,8 +408,11 @@ function valClass(val) {
 
 function renderStatusList(def, live) {
   const el = document.getElementById('status-list');
-  if (!def || !def.statuses.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
-  el.innerHTML = def.statuses.map(s => {
+  // Hide auto-generated <stream>.ready statuses — they are shown in the Streams panel.
+  const streamNames = new Set((def.streams || []).map(s => s.name));
+  const visibleStatuses = (def.statuses || []).filter(s => !streamNames.has(s.name.replace(/\.ready$/, '')) || !s.name.endsWith('.ready'));
+  if (!visibleStatuses.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
+  el.innerHTML = visibleStatuses.map(s => {
     const entry = live?.statuses?.[s.name];
     const val = entry?.value ?? 'null';
     const cls = valClass(val);
@@ -424,8 +431,12 @@ function renderStreamList(def, live) {
     const rawVal = live?.streams?.[s.name];
     const val = rawVal === null || rawVal === undefined ? 'null' : JSON.stringify(rawVal);
     const cls = valClass(val);
+    const readyVal = live?.statuses?.[s.name + '.ready']?.value;
+    const ready = readyVal === 'true';
+    const badge = `<span id="sbadge-${s.name}" class="stream-badge ${ready ? 'stream-ready' : 'stream-null'}">${ready ? 'ready' : 'null'}</span>`;
     return `<div class="val-item">
       <span class="val-key">${s.name}</span>
+      ${badge}
       <span class="val-value ${cls}" id="stv-${s.name}">${val}</span>
       <button class="val-edit" title="Set value" onclick="editStream('${s.name}', ${JSON.stringify(rawVal ?? null)})">✎</button>
     </div>`;
@@ -446,14 +457,21 @@ function updateLiveUI() {
     el.textContent = val;
     el.className = `val-value ${valClass(val)}`;
   }
-  // Update stream values in right panel
+  // Update stream values and ready badges in right panel
   for (const s of (def.streams || [])) {
     const el = document.getElementById(`stv-${s.name}`);
-    if (!el) continue;
-    const raw = live.streams?.[s.name];
-    const val = raw === null || raw === undefined ? 'null' : JSON.stringify(raw);
-    el.textContent = val;
-    el.className = `val-value ${valClass(val)}`;
+    if (el) {
+      const raw = live.streams?.[s.name];
+      const val = raw === null || raw === undefined ? 'null' : JSON.stringify(raw);
+      el.textContent = val;
+      el.className = `val-value ${valClass(val)}`;
+    }
+    const badge = document.getElementById(`sbadge-${s.name}`);
+    if (badge) {
+      const ready = live.statuses?.[s.name + '.ready']?.value === 'true';
+      badge.textContent = ready ? 'ready' : 'null';
+      badge.className = `stream-badge ${ready ? 'stream-ready' : 'stream-null'}`;
+    }
   }
   // Update graph node labels
   if (S.cy) {
