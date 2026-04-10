@@ -12,12 +12,13 @@ use std::collections::HashMap;
 use tokio_stream::Stream;
 use tonic::transport::Channel;
 use tracing::debug;
+use uuid::Uuid;
 
 use crate::cache::BackendCache;
 use crate::error::ExecutorError;
 use crate::proto::{
     CodeSourceType, Empty, ExecutionOutput as ProtoOutput, ExecutionRequest as ProtoRequest,
-    ExecutionResult as ProtoResult, TaskId, executor_client::ExecutorClient,
+    ExecutionResult as ProtoResult, RegisterRequest, TaskId, executor_client::ExecutorClient,
 };
 use crate::value::{Value, inputs_to_proto, outputs_from_proto};
 
@@ -84,6 +85,10 @@ pub struct BackendClient {
     pub info: BackendInfo,
     inner: ExecutorClient<Channel>,
     cache: BackendCache,
+    /// Unique session identifier sent to the backend for code-ID namespacing.
+    session_id: String,
+    /// Maps full inline code string → registered code_id on this backend.
+    code_registry: HashMap<String, String>,
 }
 
 impl BackendClient {
@@ -101,9 +106,12 @@ impl BackendClient {
             .await?
             .into_inner();
 
+        let session_id = Uuid::new_v4().to_string();
+
         debug!(
             schemes = ?info_proto.schemes,
             version = %info_proto.runtime_version,
+            session_id = %session_id,
             "backend connected"
         );
 
@@ -111,7 +119,31 @@ impl BackendClient {
             info: BackendInfo::from(info_proto),
             inner,
             cache: BackendCache::default(),
+            session_id,
+            code_registry: HashMap::new(),
         })
+    }
+
+    /// Register an inline code block on the backend and return its session-scoped ID.
+    ///
+    /// If this code has already been registered in this session, the cached ID
+    /// is returned immediately without a network call.
+    pub async fn get_or_register_code(&mut self, code: &str) -> Result<String, ExecutorError> {
+        if let Some(id) = self.code_registry.get(code) {
+            return Ok(id.clone());
+        }
+        let resp = self
+            .inner
+            .register_code(tonic::Request::new(RegisterRequest {
+                session_id: self.session_id.clone(),
+                code: code.to_owned(),
+            }))
+            .await?
+            .into_inner();
+        debug!(code_id = %resp.code_id, "code block registered");
+        self.code_registry
+            .insert(code.to_owned(), resp.code_id.clone());
+        Ok(resp.code_id)
     }
 
     /// Execute a function synchronously.

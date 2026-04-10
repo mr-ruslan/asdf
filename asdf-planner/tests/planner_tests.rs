@@ -170,9 +170,12 @@ fn test_plan_cond_not_satisfied_skips_op() {
 }
 
 #[test]
-fn test_plan_indefinite_effect_optimistic() {
-    // Indefinite effect has possible_values = [false, true].
-    // Planner should try each and find the path that satisfies the goal.
+fn test_plan_indefinite_effect_all_values_explored() {
+    // Indefinite effect has possible_values = [false, true] (Bool.all_values()).
+    // The planner must try EVERY possible value, not just index-0, so it can
+    // discover that applying Bool(true) satisfies the goal even though Bool(false)
+    // is listed first.  This was the root cause of goal recovery never working in
+    // example 03: the BFS always picked false and never found a plan.
     let planner = SimplePlanner;
     let state = snap(&[("up", StatusValue::Bool(false))]);
     let goal = eq_goal("up", StatusValue::Bool(true));
@@ -192,10 +195,61 @@ fn test_plan_indefinite_effect_optimistic() {
         spec: HashMap::new(),
     });
 
-    // Optimistic: picks possible_values[0] = Bool(false), which doesn't help.
-    // So the plan result depends on which value is picked first.
-    // With our optimistic (first-value) approach, Bool(false) is picked → no solution.
-    // This documents the known limitation of the simple planner.
-    let _ = planner.plan(state, &goal, &[op]);
-    // We don't assert anything definitive here; the test just verifies no panic.
+    let plan = planner
+        .plan(state, &goal, &[op])
+        .expect("planner should find a plan");
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0], vec!["maybe_restart".to_owned()]);
+}
+
+#[test]
+fn test_plan_prefers_shorter_plan_for_indefinite_effects() {
+    // Both quick_restart and full_reload have an indefinite Bool effect.
+    // BFS should find the 1-step plan (quick_restart appears first in the list).
+    let planner = SimplePlanner;
+    let state = snap(&[("monitor_up", StatusValue::Bool(false))]);
+    let goal = eq_goal("monitor_up", StatusValue::Bool(true));
+
+    let quick = Arc::new(OperationDef {
+        name: vec!["quick_restart".into()],
+        inputs: vec![],
+        outputs: vec![],
+        status_outputs: vec![],
+        condition: Some(CondExpr::Cmp {
+            lhs: vec!["monitor_up".into()],
+            op: CmpOp::Eq,
+            rhs: StatusValue::Bool(false),
+        }),
+        effects: vec![EffectEntry {
+            target: vec!["monitor_up".into()],
+            possible_values: StatusType::Bool.all_values(),
+        }],
+        on_failure: vec![],
+        code: None,
+        spec: HashMap::new(),
+    });
+    let full = Arc::new(OperationDef {
+        name: vec!["full_reload".into()],
+        inputs: vec![],
+        outputs: vec![],
+        status_outputs: vec![],
+        condition: Some(CondExpr::Cmp {
+            lhs: vec!["monitor_up".into()],
+            op: CmpOp::Eq,
+            rhs: StatusValue::Bool(false),
+        }),
+        effects: vec![EffectEntry {
+            target: vec!["monitor_up".into()],
+            possible_values: StatusType::Bool.all_values(),
+        }],
+        on_failure: vec![],
+        code: None,
+        spec: HashMap::new(),
+    });
+
+    let plan = planner
+        .plan(state, &goal, &[quick, full])
+        .expect("should find a plan");
+    assert_eq!(plan.len(), 1);
+    assert_eq!(plan[0], vec!["quick_restart".to_owned()]);
 }

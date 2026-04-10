@@ -37,6 +37,23 @@ impl BackendExecutor {
         self.registry.register(addr).await
     }
 
+    /// Register an inline code block on the backend that handles `scheme`.
+    ///
+    /// Returns the session-scoped `code_id` to use as the URI in subsequent
+    /// `execute_full` / `stream_execute` calls with `source_type = Fragment`.
+    /// Repeated calls with the same code string are deduplicated locally.
+    pub async fn get_or_register_code(
+        &mut self,
+        scheme: &str,
+        code: &str,
+    ) -> Result<String, ExecutorError> {
+        self.registry
+            .get_mut(scheme)
+            .ok_or_else(|| ExecutorError::BackendNotFound(scheme.to_owned()))?
+            .get_or_register_code(code)
+            .await
+    }
+
     /// Execute a function on the backend that handles `scheme`.
     ///
     /// Returns the named output values from the function's return statement.

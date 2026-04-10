@@ -65,5 +65,8 @@ toml = "0.8"
 # Collections
 indexmap = { version = "2", features = ["serde"] }
 
+# Identifiers
+uuid = { version = "1", features = ["v4"] }
+
 # Testing
 proptest = "1"

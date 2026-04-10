@@ -44,6 +44,11 @@ class ExecutorStub(object):
                 request_serializer=executor__pb2.Empty.SerializeToString,
                 response_deserializer=executor__pb2.BackendInfo.FromString,
                 _registered_method=True)
+        self.RegisterCode = channel.unary_unary(
+                '/asdf.executor.Executor/RegisterCode',
+                request_serializer=executor__pb2.RegisterRequest.SerializeToString,
+                response_deserializer=executor__pb2.RegisterResponse.FromString,
+                _registered_method=True)
         self.Execute = channel.unary_unary(
                 '/asdf.executor.Executor/Execute',
                 request_serializer=executor__pb2.ExecutionRequest.SerializeToString,
@@ -71,6 +76,14 @@ class ExecutorServicer(object):
 
     def GetInfo(self, request, context):
         """Called on connect: ASDF queries the backend for its capabilities.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RegisterCode(self, request, context):
+        """Register an inline code block before execution.
+        Returns a session-scoped code_id to use with source_type=FRAGMENT.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -106,6 +119,11 @@ def add_ExecutorServicer_to_server(servicer, server):
                     servicer.GetInfo,
                     request_deserializer=executor__pb2.Empty.FromString,
                     response_serializer=executor__pb2.BackendInfo.SerializeToString,
+            ),
+            'RegisterCode': grpc.unary_unary_rpc_method_handler(
+                    servicer.RegisterCode,
+                    request_deserializer=executor__pb2.RegisterRequest.FromString,
+                    response_serializer=executor__pb2.RegisterResponse.SerializeToString,
             ),
             'Execute': grpc.unary_unary_rpc_method_handler(
                     servicer.Execute,
@@ -155,6 +173,33 @@ class Executor(object):
             '/asdf.executor.Executor/GetInfo',
             executor__pb2.Empty.SerializeToString,
             executor__pb2.BackendInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RegisterCode(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/RegisterCode',
+            executor__pb2.RegisterRequest.SerializeToString,
+            executor__pb2.RegisterResponse.FromString,
             options,
             channel_credentials,
             insecure,

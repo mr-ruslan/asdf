@@ -160,8 +160,11 @@ async fn main() -> anyhow::Result<()> {
         .with_filter(level_filter);
 
     // Web log: HTTP/WebSocket access from asdf_api / tower layers.
-    let web_layer = cfg.log.web_file.as_deref().and_then(|p| {
-        match FileWriter::open(p) {
+    let web_layer = cfg
+        .log
+        .web_file
+        .as_deref()
+        .and_then(|p| match FileWriter::open(p) {
             Ok(w) => Some(
                 tracing_subscriber::fmt::layer()
                     .with_target(true)
@@ -173,13 +176,18 @@ async fn main() -> anyhow::Result<()> {
                             .with_target("tower_http", tracing::Level::DEBUG),
                     ),
             ),
-            Err(e) => { eprintln!("WARN: {e}"); None }
-        }
-    });
+            Err(e) => {
+                eprintln!("WARN: {e}");
+                None
+            }
+        });
 
     // Model log: operation execution, status changes, planner events.
-    let model_layer = cfg.log.model_file.as_deref().and_then(|p| {
-        match FileWriter::open(p) {
+    let model_layer = cfg
+        .log
+        .model_file
+        .as_deref()
+        .and_then(|p| match FileWriter::open(p) {
             Ok(w) => Some(
                 tracing_subscriber::fmt::layer()
                     .with_target(true)
@@ -192,9 +200,11 @@ async fn main() -> anyhow::Result<()> {
                             .with_target("asdf_planner", tracing::Level::DEBUG),
                     ),
             ),
-            Err(e) => { eprintln!("WARN: {e}"); None }
-        }
-    });
+            Err(e) => {
+                eprintln!("WARN: {e}");
+                None
+            }
+        });
 
     tracing_subscriber::registry()
         .with(console)
@@ -232,9 +242,8 @@ async fn main() -> anyhow::Result<()> {
     let executor = Arc::new(SharedExecutor::new(backend_executor));
 
     // 5. Create interpreter
-    let interpreter =
-        Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
-            .context("failed to create interpreter")?;
+    let interpreter = Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
+        .context("failed to create interpreter")?;
 
     // 6. Wrap in shared state and build API server
     let api_config: ApiConfig = cfg.to_api_config();

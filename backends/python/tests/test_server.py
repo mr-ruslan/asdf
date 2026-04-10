@@ -217,3 +217,79 @@ def test_stream_execute_unknown_function_aborts(svc):
     req = pb.ExecutionRequest(uri="ghost", inputs={})
     with pytest.raises(AssertionError, match="NOT_FOUND"):
         list(svc.StreamExecute(req, _ctx()))
+
+
+# ---------------------------------------------------------------------------
+# RegisterCode + FRAGMENT execution
+# ---------------------------------------------------------------------------
+
+_FRAGMENT = 2  # pb.CodeSourceType.FRAGMENT
+
+
+def test_register_code_returns_id(svc):
+    req = pb.RegisterRequest(session_id="sess1", code="()\nreturn 42")
+    resp = svc.RegisterCode(req, _ctx())
+    assert resp.code_id.startswith("sess1_")
+    assert len(resp.code_id) > len("sess1_")
+
+
+def test_register_code_ids_are_unique(svc):
+    req = pb.RegisterRequest(session_id="s", code="()\nreturn 1")
+    id1 = svc.RegisterCode(req, _ctx()).code_id
+    id2 = svc.RegisterCode(req, _ctx()).code_id
+    assert id1 != id2
+
+
+def test_execute_fragment_by_id(svc):
+    reg_resp = svc.RegisterCode(
+        pb.RegisterRequest(session_id="s", code="()\nreturn 7"), _ctx()
+    )
+    req = pb.ExecutionRequest(
+        uri=reg_resp.code_id,
+        source_type=_FRAGMENT,
+        inputs={},
+    )
+    res = svc.Execute(req, _ctx())
+    assert res.success
+    assert res.outputs["result"].int_value == 7
+
+
+def test_execute_fragment_with_inputs(svc):
+    reg_resp = svc.RegisterCode(
+        pb.RegisterRequest(session_id="s", code="(x,)\nreturn x * 2"), _ctx()
+    )
+    req = pb.ExecutionRequest(
+        uri=reg_resp.code_id,
+        source_type=_FRAGMENT,
+        inputs={"x": pb.Value(int_value=5)},
+    )
+    res = svc.Execute(req, _ctx())
+    assert res.success
+    assert res.outputs["result"].int_value == 10
+
+
+def test_execute_unknown_fragment_aborts(svc):
+    req = pb.ExecutionRequest(uri="no_such_id", source_type=_FRAGMENT, inputs={})
+    with pytest.raises(AssertionError, match="NOT_FOUND"):
+        svc.Execute(req, _ctx())
+
+
+def test_stream_execute_fragment(svc):
+    reg_resp = svc.RegisterCode(
+        pb.RegisterRequest(session_id="s", code="()\nreturn 99"), _ctx()
+    )
+    req = pb.ExecutionRequest(uri=reg_resp.code_id, source_type=_FRAGMENT, inputs={})
+    outputs = list(svc.StreamExecute(req, _ctx()))
+    assert len(outputs) == 1
+    assert outputs[0].is_final
+    assert outputs[0].outputs["result"].int_value == 99
+
+
+def test_session_namespacing(svc):
+    """Code IDs from different sessions are independent."""
+    code = "()\nreturn 1"
+    id_a = svc.RegisterCode(pb.RegisterRequest(session_id="alice", code=code), _ctx()).code_id
+    id_b = svc.RegisterCode(pb.RegisterRequest(session_id="bob", code=code), _ctx()).code_id
+    assert id_a.startswith("alice_")
+    assert id_b.startswith("bob_")
+    assert id_a != id_b

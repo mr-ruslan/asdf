@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use asdf_core::process::{MockExecutor, ProcessContext, ProcessDef, ProcessPhase, ProcessStmt, parse_duration_ms};
+use asdf_core::process::{
+    MockExecutor, ProcessContext, ProcessDef, ProcessPhase, ProcessStmt, parse_duration_ms,
+};
 use asdf_core::scope::Scope;
 use asdf_core::status::{StatusNode, StatusState, StatusType, StatusValue};
 

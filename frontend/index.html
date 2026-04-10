@@ -364,7 +364,10 @@ const S = {
   selectedOpOutput: null, // null = show all; string = show only that op's stdout
   streamStatusExpanded: new Set(), // stream names whose status cluster is expanded
   detachedStatuses: new Set(),     // full status names (e.g. "temperature.ready") that are free-floating
+  detachedPositions: new Map(),    // statusName → {x,y} persisted across renderGraph calls
   opOutputExpanded: new Set(),     // op names whose output stream cluster is expanded
+  detachedOpOutputs: new Set(),    // op names whose output is detached as a floating node
+  detachedOpPositions: new Map(),  // opName → {x,y} for detached op output nodes
 };
 
 // ── API helpers ──────────────────────────────────────────────────────────────
@@ -384,7 +387,10 @@ async function selectModel(name) {
   S.currentModel = name;
   S.streamStatusExpanded = new Set();
   S.detachedStatuses = new Set();
+  S.detachedPositions = new Map();
   S.opOutputExpanded = new Set();
+  S.detachedOpOutputs = new Set();
+  S.detachedOpPositions = new Map();
   S.modelDef = await apiFetch(`/api/models/${name}`);
   try { S.liveState = await apiFetch(`/api/models/${name}/state`); } catch { S.liveState = null; }
   renderAll();
@@ -578,7 +584,7 @@ function updateLiveUI() {
         } else if (S.streamStatusExpanded.has(owner)) {
           // Expanded: update row node value (CSS re-applies color)
           const row = S.cy.$(`#srow_${cssId(s.name)}`);
-          if (row.length) { row.data('liveValue', v); row.data('value', v); }
+          if (row.length) { row.data('liveValue', v); row.data('value', v); row.data('label', `${s.name.split('.').pop()}: ${v}`); }
         }
         // Collapsed: no visible node to update
       } else {
@@ -613,11 +619,13 @@ function updateLiveUI() {
       ).join('');
     }
   }
-  // Update per-op output node labels
+  // Update per-op output row and detached output node labels
   if (live.per_op_output && S.cy) {
     for (const [opName, lines] of Object.entries(live.per_op_output)) {
+      const row = S.cy.$(`#orow_${cssId(opName)}`);
+      if (row.length) row.data('label', `output (${lines.length})`);
       const node = S.cy.$(`#op_output_${cssId(opName)}`);
-      if (node.length) node.data('label', `${opName}\n_output (${lines.length})`);
+      if (node.length) node.data('label', `output (${lines.length})`);
     }
   }
   // Update output log panel (shows selected op or all)
@@ -828,6 +836,10 @@ function buildElements(def, live, mode) {
       nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) } });
       // Toggle circle — hidden via inline style until repositionListItems shows it
       nodes.push({ data: { id: `stoggle_${cssId(s.name)}`, kind: 'stream_toggle', name: s.name }, style: { display: 'none' } });
+      // Status panel — separate grey box below stream, shown only when expanded
+      if (S.streamStatusExpanded.has(s.name)) {
+        nodes.push({ data: { id: `spanel_${cssId(s.name)}`, kind: 'status_panel', name: s.name }, style: { display: 'none' } });
+      }
     }
 
     // ── Status nodes ───────────────────────────────────────────────────────
@@ -843,7 +855,7 @@ function buildElements(def, live, mode) {
           edges.push({ data: { id: `e_own_${cssId(s.name)}`, source: `status_${cssId(s.name)}`, target: `stream_${cssId(owner)}`, kind: 'ownership' } });
         } else if (S.streamStatusExpanded.has(owner)) {
           // Expanded: list row + port circle, both hidden until positioned
-          nodes.push({ data: { id: `srow_${cssId(s.name)}`, kind: 'status_row', name: s.name, label: shortName, liveValue: v, value: v, ty: JSON.stringify(s.ty), parentStream: owner }, style: { display: 'none' } });
+          nodes.push({ data: { id: `srow_${cssId(s.name)}`, kind: 'status_row', name: s.name, label: `${shortName}: ${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), parentStream: owner }, style: { display: 'none' } });
           nodes.push({ data: { id: `sport_${cssId(s.name)}`, kind: 'status_port', name: s.name, parentStream: owner }, style: { display: 'none' } });
         }
         // collapsed & not detached → no node at all
@@ -866,27 +878,20 @@ function buildElements(def, live, mode) {
           edges.push({ data: { id: `e_in_${cssId(inp)}_${cssId(op.name)}`, source: `stream_${cssId(inp)}`, target: `op_${cssId(op.name)}`, kind: 'dataflow' } });
         }
       }
+      // Output stream edges always from the main op circle
       for (const out of streamOuts) {
-        if (opExpanded) {
-          nodes.push({ data: { id: `orow_${cssId(op.name)}_${cssId(out)}`, kind: 'output_row', name: out, label: out, opName: op.name }, style: { display: 'none' } });
-          nodes.push({ data: { id: `oport_${cssId(op.name)}_${cssId(out)}`, kind: 'output_port', name: out, opName: op.name }, style: { display: 'none' } });
-          edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `oport_${cssId(op.name)}_${cssId(out)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' } });
-        } else {
-          edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' } });
-        }
+        edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' } });
       }
-      // op_output node (stdout log): visible in dagre only when expanded, hidden otherwise
-      {
+      // When expanded: panel + output row below the op box (unless output is detached)
+      if (opExpanded && !S.detachedOpOutputs.has(op.name)) {
         const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
-        const outputLabel = `${op.name}\n_output (${liveLines.length})`;
-        if (opExpanded) {
-          // Visible — dagre will position it; also add stdout edge
-          nodes.push({ data: { id: `op_output_${cssId(op.name)}`, kind: 'output', name: op.name, label: outputLabel, opName: op.name } });
-          edges.push({ data: { id: `e_stdout_${cssId(op.name)}`, source: `op_${cssId(op.name)}`, target: `op_output_${cssId(op.name)}`, kind: 'stdout' } });
-        } else {
-          // Hidden — dagre skips it; will not be shown until op is expanded
-          nodes.push({ data: { id: `op_output_${cssId(op.name)}`, kind: 'output', name: op.name, label: outputLabel, opName: op.name }, style: { display: 'none' } });
-        }
+        nodes.push({ data: { id: `oppanel_${cssId(op.name)}`, kind: 'op_panel', name: op.name }, style: { display: 'none' } });
+        nodes.push({ data: { id: `orow_${cssId(op.name)}`, kind: 'output_row', name: 'output', label: `output (${liveLines.length})`, opName: op.name }, style: { display: 'none' } });
+      }
+      // Detached op output: standalone purple node (dagre-positioned, position overridden later)
+      if (S.detachedOpOutputs.has(op.name)) {
+        const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
+        nodes.push({ data: { id: `op_output_${cssId(op.name)}`, kind: 'output', name: op.name, label: `output (${liveLines.length})`, opName: op.name, detached: true } });
       }
       // Effect edges
       const seenToggle = new Set();
@@ -961,7 +966,13 @@ function renderGraph() {
 
   const elements = buildElements(def, S.liveState, S.graphMode);
 
-  if (S.cy) { S.cy.destroy(); S.cy = null; }
+  // Preserve viewport when toggling expand/collapse
+  let _savedZoom = null, _savedPan = null;
+  if (S.cy) {
+    _savedZoom = S.cy.zoom();
+    _savedPan = { ...S.cy.pan() };
+    S.cy.destroy(); S.cy = null;
+  }
 
   S.cy = cytoscape({
     container: document.getElementById('cy'),
@@ -971,8 +982,11 @@ function renderGraph() {
     minZoom: 0.2, maxZoom: 3,
   });
 
-  const layout = S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30 });
-  layout.one('layoutstop', repositionListItems);
+  const layout = S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30, fit: _savedZoom === null });
+  layout.one('layoutstop', () => {
+    repositionListItems();
+    if (_savedZoom !== null && S.cy) { S.cy.zoom(_savedZoom); S.cy.pan(_savedPan); }
+  });
   layout.run();
 
   // Tooltip on hover
@@ -981,8 +995,8 @@ function renderGraph() {
     const d = e.target.data();
     let html = `<div class="tt-title">${d.name || d.label?.split('\n')[0] || ''}</div>`;
     if (d.kind === 'stream') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
-    if (d.kind === 'status') html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`;
-    if (d.kind === 'output') html += `<div class="tt-row"><span class="tt-key">op</span><span>${d.opName || '?'}</span></div><div class="tt-row" style="color:var(--muted);font-size:10px">click to view stdout</div>`;
+    if (d.kind === 'status') { html += `<div class="tt-row"><span class="tt-key">type</span><span>${d.ty || '?'}</span></div><div class="tt-row"><span class="tt-key">value</span><span>${d.liveValue ?? '—'}</span></div>`; if (d.detached) html += `<div class="tt-row" style="color:var(--muted);font-size:10px">double-tap to re-attach</div>`; }
+    if (d.kind === 'output') { html += `<div class="tt-row"><span class="tt-key">op</span><span>${d.opName || '?'}</span></div>`; html += d.detached ? `<div class="tt-row" style="color:var(--muted);font-size:10px">double-tap to re-attach</div>` : `<div class="tt-row" style="color:var(--muted);font-size:10px">click to view stdout</div>`; }
     if (d.kind === 'op') {
       const op = def.operations.find(o => o.name === d.name);
       if (op) {
@@ -1024,27 +1038,64 @@ function renderGraph() {
     S.opOutputExpanded.has(name) ? S.opOutputExpanded.delete(name) : S.opOutputExpanded.add(name);
     if (S.modelDef) renderGraph();
   });
-  // Tap op_output node → show stdout log for that op
-  S.cy.on('tap', 'node[kind="output"]', e => {
-    const opName = e.target.data('opName') || e.target.data('name');
+  // Tap op output_row → show stdout log for that op
+  S.cy.on('tap', 'node[kind="output_row"]', e => {
+    const opName = e.target.data('opName');
     if (opName) showOpOutput(opName);
   });
-  // Detach a status row (drag > 90px from parent)
+  // Detach a status row by dragging outside the status panel
   S.cy.on('dragfree', 'node[kind="status_row"]', e => {
     const d = e.target.data();
     const owner = streamOwnerOf(d.name);
     if (!owner) return;
-    const pp = S.cy.$(`#stream_${cssId(owner)}`).position();
+    const panelNode = S.cy.$(`#spanel_${cssId(owner)}`);
+    const refNode = panelNode.length ? panelNode : S.cy.$(`#stream_${cssId(owner)}`);
+    const box = refNode.boundingBox();
     const np = e.target.position();
-    if (Math.hypot(pp.x - np.x, pp.y - np.y) > 90) {
+    const dx = Math.max(0, box.x1 - np.x, np.x - box.x2);
+    const dy = Math.max(0, box.y1 - np.y, np.y - box.y2);
+    if (Math.hypot(dx, dy) > 20) {
       S.detachedStatuses.add(d.name);
+      S.detachedPositions.set(d.name, { ...np });
       if (S.modelDef) renderGraph();
     }
+  });
+  // Detach an op output row by dragging outside the op panel
+  S.cy.on('dragfree', 'node[kind="output_row"]', e => {
+    const d = e.target.data();
+    const opName = d.opName;
+    if (!opName) return;
+    const panelNode = S.cy.$(`#oppanel_${cssId(opName)}`);
+    if (!panelNode.length) return;
+    const box = panelNode.boundingBox();
+    const np = e.target.position();
+    const dx = Math.max(0, box.x1 - np.x, np.x - box.x2);
+    const dy = Math.max(0, box.y1 - np.y, np.y - box.y2);
+    if (Math.hypot(dx, dy) > 20) {
+      S.detachedOpOutputs.add(opName);
+      S.detachedOpPositions.set(opName, { ...np });
+      if (S.modelDef) renderGraph();
+    }
+  });
+  // Track position when user moves a detached status node
+  S.cy.on('dragfree', 'node[kind="status"]', e => {
+    const d = e.target.data();
+    if (d.detached) S.detachedPositions.set(d.name, { ...e.target.position() });
+  });
+  // Track position when user moves a detached op output node
+  S.cy.on('dragfree', 'node[kind="output"]', e => {
+    const d = e.target.data();
+    if (d.detached) S.detachedOpPositions.set(d.opName, { ...e.target.position() });
   });
   // Re-attach detached status on double-tap
   S.cy.on('dbltap', 'node[kind="status"]', e => {
     const d = e.target.data();
-    if (d.detached) { S.detachedStatuses.delete(d.name); if (S.modelDef) renderGraph(); }
+    if (d.detached) { S.detachedStatuses.delete(d.name); S.detachedPositions.delete(d.name); if (S.modelDef) renderGraph(); }
+  });
+  // Re-attach detached op output on double-tap
+  S.cy.on('dbltap', 'node[kind="output"]', e => {
+    const d = e.target.data();
+    if (d.detached) { S.detachedOpOutputs.delete(d.opName); S.detachedOpPositions.delete(d.opName); if (S.modelDef) renderGraph(); }
   });
 }
 
@@ -1068,83 +1119,92 @@ function graphStyle() {
     { selector: 'edge[kind="reactive"]', style: { 'line-color': '#388bfd', 'target-arrow-color': '#388bfd', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
     { selector: 'edge[kind="stdout"]', style: { 'line-color': '#6e40c9', 'target-arrow-color': '#6e40c9', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [2,4], width: 1, opacity: 0.4 }},
     { selector: 'edge[kind="ownership"]', style: { 'line-color': '#30363d', 'line-style': 'dashed', 'line-dash-pattern': [3,6], 'target-arrow-shape': 'none', 'source-arrow-shape': 'none', 'curve-style': 'bezier', width: 1, opacity: 0.55 }},
+    { selector: 'node[kind="status_panel"], node[kind="op_panel"]', style: { 'background-color': '#161b22', 'border-color': '#30363d', 'border-width': 1, label: '', shape: 'round-rectangle', 'corner-radius': 6, 'z-index': 2, events: 'no' }},
     { selector: ':selected', style: { 'border-color': '#bc8cff', 'border-width': 2.5 }},
   ];
 }
 
 function repositionListItems() {
   if (!S.cy || !S.modelDef) return;
-  const ROW_H = 20, ROW_GAP = 3, LABEL_H = 28, PAD_V = 8, PORT_R = 4;
+  const ROW_H = 20, ROW_GAP = 3, PAD_V = 6, PORT_R = 4;
 
-  const show = (node) => { node.style({ display: 'element' }); node.ungrabify(); };
+  // Allow status_row and output_row to be dragged for detaching; ungrabify everything else
+  const show = (node) => {
+    node.style({ display: 'element' });
+    const k = node.data('kind');
+    if (k !== 'status_row' && k !== 'output_row') node.ungrabify();
+  };
 
   for (const sn of (S.modelDef.streams || [])) {
     const parent = S.cy.$(`#stream_${cssId(sn.name)}`);
     if (!parent.length) continue;
-    const expanded = S.streamStatusExpanded.has(sn.name);
 
-    if (expanded) {
+    // Stream box never resizes
+    parent.style({ width: 110, height: 40 });
+    const px = parent.position().x, py = parent.position().y;
+
+    const toggle = S.cy.$(`#stoggle_${cssId(sn.name)}`);
+    if (toggle.length) { toggle.position({ x: px + 55 - 6, y: py }); show(toggle); }
+
+    if (S.streamStatusExpanded.has(sn.name)) {
       const rows = S.cy.nodes('[kind="status_row"]').filter(n => n.data('parentStream') === sn.name);
       const count = rows.length;
-      const neededH = LABEL_H + count * ROW_H + Math.max(0, count - 1) * ROW_GAP + PAD_V;
-      const neededW = 130;
-      parent.style({ width: neededW, height: neededH });
-      const px = parent.position().x, py = parent.position().y;
-      const startY = py - neededH / 2 + LABEL_H + ROW_H / 2;
+      const panelH = count * ROW_H + Math.max(0, count - 1) * ROW_GAP + PAD_V * 2;
+      const panelW = 124;
+      // Panel below stream, touching bottom border + 4px gap
+      const streamBottom = py + 20;
+      const panelCenterY = streamBottom + 4 + panelH / 2;
+
+      const panel = S.cy.$(`#spanel_${cssId(sn.name)}`);
+      if (panel.length) { panel.style({ width: panelW, height: panelH }); panel.position({ x: px, y: panelCenterY }); show(panel); }
+
+      const rowStartY = streamBottom + 4 + PAD_V + ROW_H / 2;
       rows.each((row, i) => {
-        const y = startY + i * (ROW_H + ROW_GAP);
+        const y = rowStartY + i * (ROW_H + ROW_GAP);
         row.position({ x: px, y });
         show(row);
         const port = S.cy.$(`#sport_${cssId(row.data('name'))}`);
-        if (port.length) { port.position({ x: px + neededW / 2 - PORT_R - 2, y }); show(port); }
+        if (port.length) { port.position({ x: px + panelW / 2 - PORT_R - 2, y }); show(port); }
       });
-      const toggle = S.cy.$(`#stoggle_${cssId(sn.name)}`);
-      if (toggle.length) { toggle.position({ x: parent.position().x + neededW / 2 - 6, y: parent.position().y - neededH / 2 + 12 }); show(toggle); }
-    } else {
-      parent.style({ width: 110, height: 40 });
-      const px = parent.position().x, py = parent.position().y;
-      const toggle = S.cy.$(`#stoggle_${cssId(sn.name)}`);
-      if (toggle.length) { toggle.position({ x: px + 55 - 6, y: py }); show(toggle); }
     }
   }
 
-  const streamNameSet = new Set((S.modelDef.streams || []).map(s => s.name));
   for (const op of (S.modelDef.operations || [])) {
-    // Only process ops that have an optoggle node (stream outputs OR inline code)
     const toggleNode = S.cy.$(`#optoggle_${cssId(op.name)}`);
     if (!toggleNode.length) continue;
     const parent = S.cy.$(`#op_${cssId(op.name)}`);
     if (!parent.length) continue;
-    const streamOuts = op.outputs.filter(o => streamNameSet.has(o));
-    const expanded = S.opOutputExpanded.has(op.name);
 
-    if (expanded && streamOuts.length > 0) {
-      // Expanded with stream outputs: resize box and position row/port nodes
-      const rows = S.cy.nodes('[kind="output_row"]').filter(n => n.data('opName') === op.name);
-      const count = rows.length;
-      const neededH = LABEL_H + count * ROW_H + Math.max(0, count - 1) * ROW_GAP + PAD_V;
-      const neededW = 140;
-      parent.style({ width: neededW, height: neededH });
-      const px = parent.position().x, py = parent.position().y;
-      const startY = py - neededH / 2 + LABEL_H + ROW_H / 2;
-      rows.each((row, i) => {
-        const y = startY + i * (ROW_H + ROW_GAP);
-        row.position({ x: px, y });
-        show(row);
-        const out = row.data('name');
-        const port = S.cy.$(`#oport_${cssId(op.name)}_${cssId(out)}`);
-        if (port.length) { port.position({ x: px + neededW / 2 - PORT_R - 2, y }); show(port); }
-      });
-      toggleNode.position({ x: parent.position().x + neededW / 2 - 6, y: parent.position().y - neededH / 2 + 12 });
-      show(toggleNode);
-    } else {
-      // Collapsed, or expanded but no stream outputs (code-only op):
-      // op box stays default size, toggle positioned at right edge center
-      parent.style({ width: 120, height: 36 });
-      const px = parent.position().x, py = parent.position().y;
-      toggleNode.position({ x: px + 60 - 6, y: py });
-      show(toggleNode);
+    // Op box never resizes
+    parent.style({ width: 120, height: 36 });
+    const px = parent.position().x, py = parent.position().y;
+
+    toggleNode.position({ x: px + 60 - 6, y: py });
+    show(toggleNode);
+
+    if (S.opOutputExpanded.has(op.name) && !S.detachedOpOutputs.has(op.name)) {
+      const panelH = ROW_H + PAD_V * 2;
+      const panelW = 124;
+      const opBottom = py + 18;
+      const panelCenterY = opBottom + 4 + panelH / 2;
+
+      const panel = S.cy.$(`#oppanel_${cssId(op.name)}`);
+      if (panel.length) { panel.style({ width: panelW, height: panelH }); panel.position({ x: px, y: panelCenterY }); show(panel); }
+
+      const row = S.cy.$(`#orow_${cssId(op.name)}`);
+      if (row.length) { row.position({ x: px, y: opBottom + 4 + PAD_V + ROW_H / 2 }); show(row); }
     }
+  }
+
+  // Override dagre positions for detached statuses (persistent across renderGraph calls)
+  for (const [name, pos] of S.detachedPositions.entries()) {
+    const node = S.cy.$(`#status_${cssId(name)}`);
+    if (node.length) node.position(pos);
+  }
+  // Override dagre positions for detached op outputs
+  for (const [opName, pos] of S.detachedOpPositions.entries()) {
+    const node = S.cy.$(`#op_output_${cssId(opName)}`);
+    if (node.length) node.position(pos);
   }
 
   S.cy.style().update();
@@ -1152,7 +1212,9 @@ function repositionListItems() {
 
 function resetLayout() {
   if (!S.cy) return;
-  // Re-hide all non-main nodes so dagre excludes them (display:none nodes are excluded from layout)
+  // Reset node sizes so dagre gets correct dimensions, then re-hide sub-nodes
+  S.cy.nodes('[kind="stream"]').style({ width: 110, height: 40 });
+  S.cy.nodes('[kind="op"]').style({ width: 120, height: 36 });
   S.cy.nodes().filter(n => !MAIN_KINDS.has(n.data('kind'))).style({ display: 'none' });
   const layout = S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30 });
   layout.one('layoutstop', repositionListItems);

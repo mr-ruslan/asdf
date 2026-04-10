@@ -10,12 +10,12 @@ use tracing::debug;
 
 use asdf_core::{
     model::{GoalDef, QPath},
-    operation::OperationDef,
+    operation::{EffectEntry, OperationDef},
     runtime::PlannerInterface,
     status::StatusValue,
 };
 
-use crate::state::{StatusSnapshot, apply_effects_optimistic, snapshot_key, snapshot_satisfies};
+use crate::state::{StatusSnapshot, apply_effects_with_choices, snapshot_key, snapshot_satisfies};
 
 // ---------------------------------------------------------------------------
 // SimplePlanner
@@ -72,20 +72,25 @@ impl PlannerInterface for SimplePlanner {
                     continue;
                 }
 
-                // Apply effects optimistically.
-                let next_state = apply_effects_optimistic(&state, &op.effects);
-                let mut next_plan = plan.clone();
-                next_plan.push(op.name.clone());
+                // Try every combination of possible values across this op's effects.
+                // For definite effects (one possible value) there is only one branch.
+                // For indefinite effects (e.g. Bool `-> ?`) all values are explored so
+                // the BFS is not trapped by a pessimistic first-pick.
+                for choices in effect_value_combos(&op.effects) {
+                    let next_state = apply_effects_with_choices(&state, &op.effects, &choices);
+                    let mut next_plan = plan.clone();
+                    next_plan.push(op.name.clone());
 
-                if snapshot_satisfies(&next_state, goal) {
-                    debug!(steps = next_plan.len(), "planner: found plan");
-                    return Some(next_plan);
-                }
+                    if snapshot_satisfies(&next_state, goal) {
+                        debug!(steps = next_plan.len(), "planner: found plan");
+                        return Some(next_plan);
+                    }
 
-                let key = snapshot_key(&next_state);
-                if !visited.contains(&key) {
-                    visited.insert(key);
-                    queue.push_back((next_state, next_plan));
+                    let key = snapshot_key(&next_state);
+                    if !visited.contains(&key) {
+                        visited.insert(key);
+                        queue.push_back((next_state, next_plan));
+                    }
                 }
             }
         }
@@ -93,4 +98,32 @@ impl PlannerInterface for SimplePlanner {
         debug!("planner: exhausted search space — no plan found");
         None
     }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Return the cartesian product of value indices across all effects.
+///
+/// Each inner `Vec<usize>` is a choice vector: `choices[i]` is the index into
+/// `effects[i].possible_values` to apply.  Definite effects (one value) always
+/// contribute index `0`; indefinite effects (multiple values) produce one
+/// branch per value so the BFS searches every reachable state.
+fn effect_value_combos(effects: &[EffectEntry]) -> Vec<Vec<usize>> {
+    let mut combos: Vec<Vec<usize>> = vec![vec![]];
+    for effect in effects {
+        let n = effect.possible_values.len().max(1);
+        combos = combos
+            .into_iter()
+            .flat_map(|prefix| {
+                (0..n).map(move |i| {
+                    let mut c = prefix.clone();
+                    c.push(i);
+                    c
+                })
+            })
+            .collect();
+    }
+    combos
 }

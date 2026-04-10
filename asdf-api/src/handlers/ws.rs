@@ -7,13 +7,13 @@
 use std::collections::HashMap;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use tokio::time::{Duration, interval};
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use futures_util::SinkExt;
 use futures_util::stream::StreamExt;
 use serde::Serialize;
 use serde_json::Value;
+use tokio::time::{Duration, interval};
 use tracing::{debug, warn};
 
 use asdf_core::status::StatusType;
@@ -52,7 +52,9 @@ fn parse_per_op_output(lines: &[String]) -> HashMap<String, Vec<String>> {
         {
             let op = &rest[..idx];
             let content = rest[idx + 1..].trim_start_matches(' ');
-            map.entry(op.to_owned()).or_default().push(content.to_owned());
+            map.entry(op.to_owned())
+                .or_default()
+                .push(content.to_owned());
             continue;
         }
         map.entry("_".to_owned()).or_default().push(line.clone());

@@ -101,8 +101,14 @@ impl ModelInstance {
             .ok_or_else(|| RuntimeError::StreamNotFound(key.to_owned()))?
             .set(val);
         // Update ready/null statuses (best-effort — status may not exist if stream has no auto-decl)
-        let _ = self.status.set(&format!("{key}.ready"), crate::status::StatusValue::Bool(true));
-        let _ = self.status.set(&format!("{key}.null"), crate::status::StatusValue::Bool(false));
+        let _ = self.status.set(
+            &format!("{key}.ready"),
+            crate::status::StatusValue::Bool(true),
+        );
+        let _ = self.status.set(
+            &format!("{key}.null"),
+            crate::status::StatusValue::Bool(false),
+        );
         Ok(())
     }
 
@@ -496,7 +502,11 @@ fn spawn_binding_tasks(
             warn!(path = %rhs_path.join("."), "binding: rhs stream not found");
             continue;
         };
-        tokio::spawn(propagate_stream(rhs_stream, lhs_stream, Arc::clone(&stream_seq)));
+        tokio::spawn(propagate_stream(
+            rhs_stream,
+            lhs_stream,
+            Arc::clone(&stream_seq),
+        ));
     }
 
     for (lhs_path, rhs_path) in &def.distinct_bindings {
@@ -543,7 +553,9 @@ async fn propagate_stream_distinct(
     let null_key = format!("{dst_name}.null");
     let mut prev: Option<StreamValue> = None;
     loop {
-        if let Some(val) = src.get() && Some(&val) != prev.as_ref() {
+        if let Some(val) = src.get()
+            && Some(&val) != prev.as_ref()
+        {
             dst.set(val.clone());
             prev = Some(val);
             stream_seq.send_modify(|v| *v = v.wrapping_add(1));

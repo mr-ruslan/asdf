@@ -44,12 +44,25 @@ impl ExecutorInterface for SharedExecutor {
         inputs: HashMap<String, StreamValue>,
     ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
         Box::pin(async move {
-            let (scheme, uri, source_type) = match code {
+            let executor_inputs = stream_values_to_executor(inputs);
+            let mut guard = self.0.lock().await;
+
+            // For inline code blocks, register on first use and execute via the
+            // returned session-scoped code ID (FRAGMENT source type).  This avoids
+            // re-transmitting the source on every call and gives the backend a stable
+            // identifier for logging.
+            let (scheme, uri, source_type): (&str, String, CodeSourceType) = match code {
                 CodeRef::BackendUri { backend, uri } => {
-                    (backend.as_str(), uri.as_str(), CodeSourceType::Reference)
+                    (backend.as_str(), uri.clone(), CodeSourceType::Reference)
                 }
                 CodeRef::Inline { backend, code } => {
-                    (backend.as_str(), code.as_str(), CodeSourceType::Inline)
+                    match guard.get_or_register_code(backend, code).await {
+                        Ok(code_id) => (backend.as_str(), code_id, CodeSourceType::Fragment),
+                        Err(e) => {
+                            warn!(%e, "failed to register inline code — skipping");
+                            return ExecutionOutcome::default();
+                        }
+                    }
                 }
                 CodeRef::Named(_) => {
                     warn!("named code refs not yet supported — skipping");
@@ -57,11 +70,8 @@ impl ExecutorInterface for SharedExecutor {
                 }
             };
 
-            let executor_inputs = stream_values_to_executor(inputs);
-            let mut guard = self.0.lock().await;
-
             match guard
-                .execute_full(scheme, uri, source_type, executor_inputs)
+                .execute_full(scheme, &uri, source_type, executor_inputs)
                 .await
             {
                 Ok((outputs, stdout, aborted, error)) => ExecutionOutcome {
@@ -125,7 +135,10 @@ fn executor_value_to_stream(v: Value) -> Option<StreamValue> {
         Value::Str(s) => Some(StreamValue::Str(s)),
         Value::Bytes(b) => Some(StreamValue::Bytes(b)),
         Value::List(items) => Some(StreamValue::List(
-            items.into_iter().filter_map(executor_value_to_stream).collect(),
+            items
+                .into_iter()
+                .filter_map(executor_value_to_stream)
+                .collect(),
         )),
         Value::Record(fields) => Some(StreamValue::Record(
             fields

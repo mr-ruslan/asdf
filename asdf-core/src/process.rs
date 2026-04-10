@@ -335,8 +335,12 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                 for input_path in &op.inputs {
                     if ctx.scope.resolve_stream(input_path).is_some() {
                         let name = input_path.join(".");
-                        let _ = ctx.status.set(&format!("{name}.ready"), StatusValue::Bool(false));
-                        let _ = ctx.status.set(&format!("{name}.null"), StatusValue::Bool(true));
+                        let _ = ctx
+                            .status
+                            .set(&format!("{name}.ready"), StatusValue::Bool(false));
+                        let _ = ctx
+                            .status
+                            .set(&format!("{name}.null"), StatusValue::Bool(true));
                     }
                 }
 
@@ -482,7 +486,8 @@ fn remap_outputs(
     mut raw: HashMap<String, StreamValue>,
     declared: &[crate::model::QPath],
 ) -> HashMap<String, StreamValue> {
-    if raw.len() == 1 && declared.len() == 1
+    if raw.len() == 1
+        && declared.len() == 1
         && let Some(val) = raw.remove("result")
     {
         let key = declared[0].last().cloned().unwrap_or_default();

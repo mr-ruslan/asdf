@@ -33,6 +33,7 @@ from __future__ import annotations
 import inspect
 import logging
 import sys
+import uuid
 from concurrent import futures
 from typing import Iterator
 
@@ -50,12 +51,15 @@ from .values import STANDARD_TYPES, to_proto, to_python
 
 _PROTOCOL_VERSION = "1"
 _SCHEMES = ["python", "py"]
-_INLINE = 1  # pb.CodeSourceType.INLINE
+_INLINE = 1     # pb.CodeSourceType.INLINE
+_FRAGMENT = 2   # pb.CodeSourceType.FRAGMENT
 
 
 class _ExecutorServicer(rpc.ExecutorServicer):
     def __init__(self) -> None:
         self._cache = ValueCache()
+        # Maps code_id → inline code string. Session-namespaced via session_id prefix.
+        self._code_registry: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # GetInfo
@@ -70,51 +74,58 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         )
 
     # ------------------------------------------------------------------
+    # RegisterCode
+    # ------------------------------------------------------------------
+
+    def RegisterCode(
+        self, request: pb.RegisterRequest, context: grpc.ServicerContext
+    ) -> pb.RegisterResponse:
+        code_id = f"{request.session_id}_{uuid.uuid4().hex[:8]}"
+        self._code_registry[code_id] = request.code
+        logger.info("register  code_id=%s", code_id)
+        return pb.RegisterResponse(code_id=code_id)
+
+    # ------------------------------------------------------------------
     # Execute
     # ------------------------------------------------------------------
 
     def Execute(
         self, request: pb.ExecutionRequest, context: grpc.ServicerContext
     ) -> pb.ExecutionResult:
-        src = "inline" if request.source_type == _INLINE else request.uri
-        logger.info("execute  op=%s inputs=%s", src[:80], list(request.inputs.keys()))
+        code, label = self._resolve_code(request, context)
+        if code is None and label is None:
+            return pb.ExecutionResult()  # context already aborted
+        logger.info("execute  code_id=%s inputs=%s", label, list(request.inputs.keys()))
 
         kwargs = self._resolve_inputs(request, context)
         if kwargs is None:
-            return pb.ExecutionResult()  # context already aborted
+            return pb.ExecutionResult()
+
+        # Resolve the callable for REFERENCE type before entering the try block so
+        # that context.abort() propagates immediately (grpc mock raises in tests).
+        func = None
+        if code is None:
+            func = get_function(request.uri)
+            if func is None:
+                context.abort(grpc.StatusCode.NOT_FOUND, f"function not found: {request.uri}")
+                return pb.ExecutionResult()
 
         try:
-            if request.source_type == _INLINE:
-                result, stdout = exec_inline(request.uri, kwargs)
+            if code is not None:
+                result, stdout = exec_inline(code, kwargs)
             else:
-                func = get_function(request.uri)
-                if func is None:
-                    context.abort(
-                        grpc.StatusCode.NOT_FOUND, f"function not found: {request.uri}"
-                    )
-                    return pb.ExecutionResult()
                 result = func(**kwargs)
                 stdout = ""
         except Abort as exc:
-            logger.info("execute  op=%s → aborted: %s", src[:80], exc)
-            return pb.ExecutionResult(
-                success=False,
-                aborted=True,
-                error=str(exc),
-                stdout="",
-            )
+            logger.info("execute  code_id=%s → aborted: %s", label, exc)
+            return pb.ExecutionResult(success=False, aborted=True, error=str(exc), stdout="")
         except Exception as exc:
-            logger.warning("execute  op=%s → error: %s", src[:80], exc)
+            logger.warning("execute  code_id=%s → error: %s", label, exc)
             return pb.ExecutionResult(success=False, error=str(exc), stdout="")
 
         outputs, cache_ids = self._convert_and_cache(result)
-        logger.info("execute  op=%s → ok outputs=%s", src[:80], list(outputs.keys()))
-        return pb.ExecutionResult(
-            success=True,
-            outputs=outputs,
-            cache_ids=cache_ids,
-            stdout=stdout,
-        )
+        logger.info("execute  code_id=%s → ok outputs=%s", label, list(outputs.keys()))
+        return pb.ExecutionResult(success=True, outputs=outputs, cache_ids=cache_ids, stdout=stdout)
 
     # ------------------------------------------------------------------
     # StreamExecute
@@ -123,31 +134,29 @@ class _ExecutorServicer(rpc.ExecutorServicer):
     def StreamExecute(
         self, request: pb.ExecutionRequest, context: grpc.ServicerContext
     ) -> Iterator[pb.ExecutionOutput]:
-        src = "inline" if request.source_type == _INLINE else request.uri
-        logger.info("stream_execute  op=%s inputs=%s", src[:80], list(request.inputs.keys()))
+        code, label = self._resolve_code(request, context)
+        if code is None and label is None:
+            return
+        logger.info("stream_execute  code_id=%s inputs=%s", label, list(request.inputs.keys()))
 
         kwargs = self._resolve_inputs(request, context)
         if kwargs is None:
             return
 
-        try:
-            if request.source_type == _INLINE:
-                result, stdout = exec_inline(request.uri, kwargs)
-                outputs, cache_ids = self._convert_and_cache(result)
-                logger.info("stream_execute  op=%s → final outputs=%s", src[:80], list(outputs.keys()))
-                yield pb.ExecutionOutput(
-                    outputs=outputs,
-                    is_final=True,
-                    cache_ids=cache_ids,
-                    stdout=stdout,
-                )
-                return
-
+        # Resolve callable for REFERENCE type before the try block so context.abort propagates.
+        func = None
+        if code is None:
             func = get_function(request.uri)
             if func is None:
-                context.abort(
-                    grpc.StatusCode.NOT_FOUND, f"function not found: {request.uri}"
-                )
+                context.abort(grpc.StatusCode.NOT_FOUND, f"function not found: {request.uri}")
+                return
+
+        try:
+            if code is not None:
+                result, stdout = exec_inline(code, kwargs)
+                outputs, cache_ids = self._convert_and_cache(result)
+                logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
+                yield pb.ExecutionOutput(outputs=outputs, is_final=True, cache_ids=cache_ids, stdout=stdout)
                 return
 
             if inspect.isgeneratorfunction(func):
@@ -158,35 +167,25 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                     while True:
                         yielded = next(gen)
                         outputs, _ = self._convert_and_cache(yielded)
-                        logger.debug("stream_execute  op=%s → yield #%d", src[:80], n)
+                        logger.debug("stream_execute  code_id=%s → yield #%d", label, n)
                         n += 1
                         yield pb.ExecutionOutput(outputs=outputs, is_final=False, stdout="")
                 except StopIteration as stop:
                     return_value = stop.value
                 final_outputs, cache_ids = self._convert_and_cache(return_value)
-                logger.info("stream_execute  op=%s → final (after %d yields) outputs=%s", src[:80], n, list(final_outputs.keys()))
-                yield pb.ExecutionOutput(
-                    outputs=final_outputs,
-                    is_final=True,
-                    cache_ids=cache_ids,
-                    stdout="",
-                )
+                logger.info("stream_execute  code_id=%s → final (%d yields) outputs=%s", label, n, list(final_outputs.keys()))
+                yield pb.ExecutionOutput(outputs=final_outputs, is_final=True, cache_ids=cache_ids, stdout="")
             else:
                 result = func(**kwargs)
                 outputs, cache_ids = self._convert_and_cache(result)
-                logger.info("stream_execute  op=%s → final outputs=%s", src[:80], list(outputs.keys()))
-                yield pb.ExecutionOutput(
-                    outputs=outputs,
-                    is_final=True,
-                    cache_ids=cache_ids,
-                    stdout="",
-                )
+                logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
+                yield pb.ExecutionOutput(outputs=outputs, is_final=True, cache_ids=cache_ids, stdout="")
         except Abort as exc:
-            logger.info("stream_execute  op=%s → aborted: %s", src[:80], exc)
+            logger.info("stream_execute  code_id=%s → aborted: %s", label, exc)
             context.set_details(f"ABORTED:{exc}")
             context.set_code(grpc.StatusCode.ABORTED)
         except Exception as exc:
-            logger.warning("stream_execute  op=%s → error: %s", src[:80], exc)
+            logger.warning("stream_execute  code_id=%s → error: %s", label, exc)
             context.abort(grpc.StatusCode.INTERNAL, str(exc))
 
     # ------------------------------------------------------------------
@@ -201,6 +200,28 @@ class _ExecutorServicer(rpc.ExecutorServicer):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _resolve_code(
+        self,
+        request: pb.ExecutionRequest,
+        context: grpc.ServicerContext,
+    ) -> tuple[str | None, str | None]:
+        """Return (code_string, label) for inline/fragment types, or (None, label) for references.
+
+        Returns (None, None) if the context has been aborted.
+        """
+        if request.source_type == _FRAGMENT:
+            code = self._code_registry.get(request.uri)
+            if code is None:
+                context.abort(grpc.StatusCode.NOT_FOUND, f"code_id not registered: {request.uri!r}")
+                return None, None
+            return code, request.uri
+        if request.source_type == _INLINE:
+            # Legacy inline path: derive a short label from the URI hash.
+            label = f"inline:{hash(request.uri) & 0xFFFF:04x}"
+            return request.uri, label
+        # REFERENCE: no code to inline-execute, caller uses get_function.
+        return None, request.uri
 
     def _resolve_inputs(
         self,

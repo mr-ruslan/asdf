@@ -10,6 +10,9 @@ package asdf.executor;
 service Executor {
     // Called on connect: ASDF queries the backend for its capabilities.
     rpc GetInfo(Empty) returns (BackendInfo);
+    // Register an inline code block before execution.
+    // Returns a session-scoped code_id to use with source_type=FRAGMENT.
+    rpc RegisterCode(RegisterRequest) returns (RegisterResponse);
     // Synchronous execution — returns when the function returns.
     rpc Execute(ExecutionRequest) returns (ExecutionResult);
     // Streaming execution — yields ExecutionOutput messages.
@@ -25,6 +28,22 @@ service Executor {
 // ---------------------------------------------------------------------------
 
 message Empty {}
+
+// Register an inline code block for reuse across calls.
+message RegisterRequest {
+    // Session identifier from the connecting ASDF instance (e.g. a UUID).
+    // The backend uses this to namespace code IDs so concurrent sessions
+    // on the same backend process do not share registrations.
+    string session_id = 1;
+    // Raw inline code block to register.
+    string code = 2;
+}
+
+message RegisterResponse {
+    // Opaque ID for this code block within the session.
+    // Use as ExecutionRequest.uri with source_type=FRAGMENT.
+    string code_id = 1;
+}
 
 // Returned by GetInfo. Describes what the backend supports.
 message BackendInfo {
