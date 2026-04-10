@@ -81,6 +81,8 @@ pub struct OperationDef {
     pub inputs: Vec<QPath>,
     /// Output stream paths.
     pub outputs: Vec<QPath>,
+    /// Status output paths: `out: [&status]` — return value updates a status directly.
+    pub status_outputs: Vec<QPath>,
     /// Optional precondition (`when:` clause).
     pub condition: Option<CondExpr>,
     /// Declared effects on statuses (applied on success).

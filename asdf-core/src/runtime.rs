@@ -100,6 +100,9 @@ impl ModelInstance {
             .resolve_stream(&path)
             .ok_or_else(|| RuntimeError::StreamNotFound(key.to_owned()))?
             .set(val);
+        // Update ready/null statuses (best-effort — status may not exist if stream has no auto-decl)
+        let _ = self.status.set(&format!("{key}.ready"), crate::status::StatusValue::Bool(true));
+        let _ = self.status.set(&format!("{key}.null"), crate::status::StatusValue::Bool(false));
         Ok(())
     }
 
@@ -537,6 +540,7 @@ async fn propagate_stream_distinct(
     stream_seq: Arc<watch::Sender<u64>>,
 ) {
     let ready_key = format!("{dst_name}.ready");
+    let null_key = format!("{dst_name}.null");
     let mut prev: Option<StreamValue> = None;
     loop {
         if let Some(val) = src.get() && Some(&val) != prev.as_ref() {
@@ -545,6 +549,7 @@ async fn propagate_stream_distinct(
             stream_seq.send_modify(|v| *v = v.wrapping_add(1));
             // Fire status ChangeEvent so `on(...)` conditions re-check.
             let _ = status.set(&ready_key, crate::status::StatusValue::Bool(true));
+            let _ = status.set(&null_key, crate::status::StatusValue::Bool(false));
         }
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
     }

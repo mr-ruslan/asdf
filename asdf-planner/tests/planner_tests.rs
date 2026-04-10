@@ -37,6 +37,7 @@ fn op_with_effect(name: &str, target: &str, val: StatusValue) -> Arc<OperationDe
         name: vec![name.into()],
         inputs: vec![],
         outputs: vec![],
+        status_outputs: vec![],
         condition: None,
         effects: vec![EffectEntry {
             target: vec![target.into()],
@@ -59,6 +60,7 @@ fn op_with_cond_and_effect(
         name: vec![name.into()],
         inputs: vec![],
         outputs: vec![],
+        status_outputs: vec![],
         condition: Some(CondExpr::Cmp {
             lhs: vec![cond_status.into()],
             op: CmpOp::Eq,
@@ -179,6 +181,7 @@ fn test_plan_indefinite_effect_optimistic() {
         name: vec!["maybe_restart".into()],
         inputs: vec![],
         outputs: vec![],
+        status_outputs: vec![],
         condition: None,
         effects: vec![EffectEntry {
             target: vec!["up".into()],

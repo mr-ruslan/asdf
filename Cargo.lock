@@ -69,7 +69,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "asdf-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asdf-core",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "asdf-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "asdf-api",
@@ -107,7 +107,7 @@ dependencies = [
 
 [[package]]
 name = "asdf-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "indexmap",
  "petgraph",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "asdf-executor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asdf-core",
  "indexmap",
@@ -135,7 +135,7 @@ dependencies = [
 
 [[package]]
 name = "asdf-parser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asdf-core",
  "indexmap",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "asdf-planner"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "asdf-core",
  "proptest",

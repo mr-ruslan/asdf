@@ -259,34 +259,55 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
             },
 
             ProcessStmt::On { cond, body } => {
+                // Rising-edge semantics: fire body exactly once when condition transitions
+                // from false → true. After running, wait for condition to become false before
+                // re-arming. This prevents re-firing on unrelated status changes.
                 let cond_str = format!("{cond:?}");
                 let mut pos = ctx.status.event_head().latest();
                 loop {
                     if ctx.is_stopped() {
                         return;
                     }
-                    let snap = ctx.status.snapshot();
-                    if eval_cond(&cond, &snap) {
-                        ctx.set_phase(ProcessPhase::Idle);
-                        run_stmts(body.clone(), ctx.clone()).await;
+                    // Wait until condition becomes true.
+                    loop {
+                        let snap = ctx.status.snapshot();
+                        if eval_cond(&cond, &snap) {
+                            break;
+                        }
+                        ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
+                        let stop_fut = ctx.stop_notify.notified();
+                        tokio::pin!(stop_fut);
                         if ctx.is_stopped() {
                             return;
                         }
+                        tokio::select! {
+                            new_pos = pos.changed() => { pos = new_pos.latest(); }
+                            _ = &mut stop_fut => { return; }
+                        }
                     }
-                    // Always wait for the next status change before re-evaluating.
-                    // This gives "fire on each change" semantics rather than spin-while-true.
-                    ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
-                    let stop_fut = ctx.stop_notify.notified();
-                    tokio::pin!(stop_fut);
+
+                    // Condition is true — run body once.
+                    ctx.set_phase(ProcessPhase::Idle);
+                    run_stmts(body.clone(), ctx.clone()).await;
                     if ctx.is_stopped() {
                         return;
                     }
-                    tokio::select! {
-                        new_pos = pos.changed() => {
-                            pos = new_pos.latest();
+
+                    // Wait until condition becomes false (re-arm).
+                    loop {
+                        let snap = ctx.status.snapshot();
+                        if !eval_cond(&cond, &snap) {
+                            break;
                         }
-                        _ = &mut stop_fut => {
+                        ctx.set_phase(ProcessPhase::Waiting(cond_str.clone()));
+                        let stop_fut = ctx.stop_notify.notified();
+                        tokio::pin!(stop_fut);
+                        if ctx.is_stopped() {
                             return;
+                        }
+                        tokio::select! {
+                            new_pos = pos.changed() => { pos = new_pos.latest(); }
+                            _ = &mut stop_fut => { return; }
                         }
                     }
                 }
@@ -308,7 +329,16 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
 
                 let result = run_operation(&op, &ctx).await;
                 apply_effects(&result, &ctx.status);
-                apply_outputs(&result, &ctx.scope);
+                apply_outputs(&result, &ctx.scope, &ctx.status);
+
+                // Reset .ready / set .null for all consumed input streams.
+                for input_path in &op.inputs {
+                    if ctx.scope.resolve_stream(input_path).is_some() {
+                        let name = input_path.join(".");
+                        let _ = ctx.status.set(&format!("{name}.ready"), StatusValue::Bool(false));
+                        let _ = ctx.status.set(&format!("{name}.null"), StatusValue::Bool(true));
+                    }
+                }
 
                 // Notify WS that stream values changed (separate from status events).
                 if !result.outputs.is_empty() {
@@ -396,16 +426,45 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
         let sv = parse_status_value_str(val_str, key);
         effects.push((key.clone(), sv));
     }
-    // Also apply declared effects (first possible_value) for operations that
-    // don't return effect strings from the backend.
-    if effects.is_empty() {
-        effects = resolve_effects(&op.effects);
-    }
+    // Do NOT fall back to resolve_effects when the backend returned no explicit effects.
+    // op.effects contains planner hints (including indefinite effects from status_outputs).
+    // Applying the first possible_value as a fallback would set wrong values (e.g. false
+    // for a Bool status whose actual outcome is unknown until verified externally).
 
-    // Remap backend output keys to declared output stream names.
+    // Remap backend output keys to declared output stream + status names.
     // Python `return x` yields `{"result": x}`. Map positionally when the
-    // backend returns a single "result" key and the op declares one output.
-    let outputs = remap_outputs(outcome.outputs, &op.outputs);
+    // backend returns a single "result" key and a single declared output.
+    let all_declared: Vec<_> = op
+        .outputs
+        .iter()
+        .chain(op.status_outputs.iter())
+        .cloned()
+        .collect();
+    let mut all_outputs = remap_outputs(outcome.outputs, &all_declared);
+
+    // Extract stream outputs
+    let outputs: HashMap<String, StreamValue> = op
+        .outputs
+        .iter()
+        .filter_map(|p| {
+            let key = p.last().cloned()?;
+            all_outputs.remove(&key).map(|v| (key, v))
+        })
+        .collect();
+
+    // Convert status outputs to effects (override declared placeholder effects)
+    for path in &op.status_outputs {
+        let key = path.last().cloned().unwrap_or_default();
+        if let Some(sv) = all_outputs.remove(&key) {
+            let status_key = path.join(".");
+            let sv = stream_value_to_status_value(sv);
+            if let Some(e) = effects.iter_mut().find(|(k, _)| k == &status_key) {
+                e.1 = sv;
+            } else {
+                effects.push((status_key, sv));
+            }
+        }
+    }
 
     OperationResult {
         effects,
@@ -442,6 +501,15 @@ fn mock_result(op: &Arc<OperationDef>) -> OperationResult {
     }
 }
 
+fn stream_value_to_status_value(v: StreamValue) -> StatusValue {
+    match v {
+        StreamValue::Bool(b) => StatusValue::Bool(b),
+        StreamValue::Int(0) => StatusValue::Bool(false),
+        StreamValue::Int(_) => StatusValue::Bool(true),
+        other => StatusValue::Variant(format!("{other:?}")),
+    }
+}
+
 fn resolve_effects(entries: &[EffectEntry]) -> Vec<(String, StatusValue)> {
     entries
         .iter()
@@ -469,11 +537,14 @@ fn apply_effects(result: &OperationResult, status: &Arc<StatusState>) {
     }
 }
 
-fn apply_outputs(result: &OperationResult, scope: &Arc<Scope>) {
+fn apply_outputs(result: &OperationResult, scope: &Arc<Scope>, status: &Arc<StatusState>) {
     for (name, val) in &result.outputs {
         let path = crate::model::qpath(name);
         if let Some(stream) = scope.resolve_stream(&path) {
             stream.set(val.clone());
+            // Mark stream as ready (has a value) and not null.
+            let _ = status.set(&format!("{name}.ready"), StatusValue::Bool(true));
+            let _ = status.set(&format!("{name}.null"), StatusValue::Bool(false));
         }
     }
 }

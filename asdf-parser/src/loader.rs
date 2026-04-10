@@ -177,10 +177,7 @@ fn build_model(
         }
     }
 
-    // Auto-declare `<stream>.ready: Bool = false` for every stream so that:
-    // - The API includes them in the model structure (UI can show them)
-    // - Process `on(<stream>.ready == 1)` conditions work out of the box
-    // - The runtime StatusState is populated automatically via the normal path
+    // Auto-declare `<stream>.ready` and `<stream>.null` for every stream.
     for sname in def.streams.keys().cloned().collect::<Vec<_>>() {
         let ready_name = format!("{sname}.ready");
         def.statuses.insert(
@@ -189,6 +186,15 @@ fn build_model(
                 name: ready_name,
                 ty: StatusType::Bool,
                 default: Some(StatusValue::Bool(false)),
+            },
+        );
+        let null_name = format!("{sname}.null");
+        def.statuses.insert(
+            null_name.clone(),
+            asdf_core::model::StatusDecl {
+                name: null_name,
+                ty: StatusType::Bool,
+                default: Some(StatusValue::Bool(true)),
             },
         );
     }
@@ -251,6 +257,7 @@ fn build_operation(
 ) -> Result<OperationDef, RuntimeError> {
     let mut inputs: Vec<QPath> = Vec::new();
     let mut outputs: Vec<QPath> = Vec::new();
+    let mut status_outputs: Vec<QPath> = Vec::new();
     let mut condition: Option<CondExpr> = None;
     let mut effects: Vec<EffectEntry> = Vec::new();
     let mut code: Option<CodeRef> = None;
@@ -264,7 +271,13 @@ fn build_operation(
                 inputs = refs.iter().map(|r| r.id.parts.clone()).collect();
             }
             OperationField::Out(refs) => {
-                outputs = refs.iter().map(|r| r.id.parts.clone()).collect();
+                for r in refs {
+                    if r.deref {
+                        status_outputs.push(r.id.parts.clone());
+                    } else {
+                        outputs.push(r.id.parts.clone());
+                    }
+                }
             }
             OperationField::When(expr) => {
                 condition = Some(build_cond_expr(expr)?);
@@ -308,10 +321,25 @@ fn build_operation(
         }
     }
 
+    // Status outputs act as indefinite effects for the planner
+    for path in &status_outputs {
+        let target_name = path.join(".");
+        let possible_values = if let Some(ty) = status_types.get(&target_name) {
+            ty.all_values()
+        } else {
+            StatusType::Bool.all_values()
+        };
+        effects.push(EffectEntry {
+            target: path.clone(),
+            possible_values,
+        });
+    }
+
     Ok(OperationDef {
         name: vec![decl.name.clone()],
         inputs,
         outputs,
+        status_outputs,
         condition,
         effects,
         on_failure,

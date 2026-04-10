@@ -32,7 +32,9 @@ struct FileWriter(std::sync::Arc<std::sync::Mutex<std::io::BufWriter<std::fs::Fi
 impl std::io::Write for FileWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let clean = strip_ansi(buf);
-        self.0.lock().unwrap().write_all(&clean)?;
+        let mut guard = self.0.lock().unwrap();
+        guard.write_all(&clean)?;
+        guard.flush()?;
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {

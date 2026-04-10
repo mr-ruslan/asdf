@@ -12,6 +12,7 @@ model adaptive_monitor {
     operation poll_temperature {
         out: [raw_temperature]
         code: python @ {:
+            ()
             import random
             return round(random.uniform(18.0, 35.0), 1)
         :}
@@ -29,10 +30,9 @@ model adaptive_monitor {
 
     # Status updater: run on timer, updates monitor_up
     operation check_monitor {
-        effect: {
-            monitor_up -> ?
-        }
+        out: [&monitor_up]
         code: python @ {:
+            ()
             import random
             return random.random() > 0.2
         :}
@@ -45,6 +45,7 @@ model adaptive_monitor {
             monitor_up -> ?
         }
         code: python @ {:
+            ()
             print("Attempting quick restart...")
         :}
         spec: {
@@ -59,6 +60,7 @@ model adaptive_monitor {
             monitor_up -> ?
         }
         code: python @ {:
+            ()
             print("Performing full service reload...")
         :}
         spec: {
@@ -68,6 +70,7 @@ model adaptive_monitor {
 
     operation notify_down {
         code: python @ {:
+            ()
             print("ALERT: Monitor service is DOWN!")
         :}
     }
@@ -90,7 +93,7 @@ model adaptive_monitor {
     process status_updater {
         loop {
             run(check_monitor)
-            delay(30s)
+            delay(10s)
         }
     }
 
