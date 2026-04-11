@@ -33,17 +33,10 @@ impl BackendRegistry {
 
         info!(addr, ?schemes, "registered backend");
 
-        // Register under the first scheme; remaining schemes become aliases.
-        // We clone the client for each alias (all share the same addr).
-        let mut iter = schemes.into_iter();
-        if let Some(primary) = iter.next() {
-            for alias in iter {
-                // Re-connect for each alias so each client has its own channel + cache.
-                // For a production implementation, a shared channel with per-scheme
-                // cache would be more efficient — kept simple here.
-                let alias_client = BackendClient::connect(addr).await?;
-                self.clients.insert(alias, alias_client);
-            }
+        // Register under the primary (first declared) scheme only.
+        // Aliases are intentionally ignored — they would each create a separate
+        // session, causing duplicate sessions per backend.
+        if let Some(primary) = schemes.into_iter().next() {
             self.clients.insert(primary, client);
         }
 
@@ -53,6 +46,11 @@ impl BackendRegistry {
     /// Look up a client by URI scheme.
     pub fn get_mut(&mut self, scheme: &str) -> Option<&mut BackendClient> {
         self.clients.get_mut(scheme)
+    }
+
+    /// Mutable iterator over all registered clients.
+    pub fn clients_mut(&mut self) -> impl Iterator<Item = &mut BackendClient> {
+        self.clients.values_mut()
     }
 
     /// All registered schemes.

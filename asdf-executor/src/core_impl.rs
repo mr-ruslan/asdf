@@ -16,6 +16,7 @@ use asdf_core::operation::CodeRef;
 use asdf_core::process::{ExecutionOutcome, ExecutorInterface};
 use asdf_core::stream::StreamValue;
 
+use crate::client::DEFAULT_VALUE_TTL_SECS;
 use crate::executor::BackendExecutor;
 use crate::proto::CodeSourceType;
 use crate::value::Value;
@@ -42,21 +43,23 @@ impl ExecutorInterface for SharedExecutor {
         &'a self,
         code: &'a CodeRef,
         inputs: HashMap<String, StreamValue>,
+        model_name: &'a str,
+        operation_name: &'a str,
+        cache_outputs: Vec<String>,
     ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
         Box::pin(async move {
             let executor_inputs = stream_values_to_executor(inputs);
             let mut guard = self.0.lock().await;
 
-            // For inline code blocks, register on first use and execute via the
-            // returned session-scoped code ID (FRAGMENT source type).  This avoids
-            // re-transmitting the source on every call and gives the backend a stable
-            // identifier for logging.
             let (scheme, uri, source_type): (&str, String, CodeSourceType) = match code {
                 CodeRef::BackendUri { backend, uri } => {
                     (backend.as_str(), uri.clone(), CodeSourceType::Reference)
                 }
                 CodeRef::Inline { backend, code } => {
-                    match guard.get_or_register_code(backend, code).await {
+                    match guard
+                        .get_or_register_code(backend, code, model_name, operation_name)
+                        .await
+                    {
                         Ok(code_id) => (backend.as_str(), code_id, CodeSourceType::Fragment),
                         Err(e) => {
                             warn!(%e, "failed to register inline code — skipping");
@@ -71,21 +74,55 @@ impl ExecutorInterface for SharedExecutor {
             };
 
             match guard
-                .execute_full(scheme, &uri, source_type, executor_inputs)
+                .execute_full(
+                    scheme,
+                    &uri,
+                    source_type,
+                    executor_inputs,
+                    cache_outputs,
+                    DEFAULT_VALUE_TTL_SECS,
+                )
                 .await
             {
-                Ok((outputs, stdout, aborted, error)) => ExecutionOutcome {
-                    outputs: executor_values_to_streams(outputs),
-                    effects: HashMap::new(),
-                    stdout,
-                    aborted,
-                    error,
-                },
+                Ok(res) => {
+                    let error = if !res.success && !res.aborted {
+                        Some(res.error.clone())
+                    } else {
+                        None
+                    };
+                    ExecutionOutcome {
+                        outputs: executor_values_to_streams(res.outputs),
+                        effects: HashMap::new(),
+                        stdout: res.stdout,
+                        aborted: res.aborted,
+                        error,
+                        cached_uris: res.cached_uris,
+                    }
+                }
                 Err(e) => ExecutionOutcome {
                     error: Some(e.to_string()),
                     ..Default::default()
                 },
             }
+        })
+    }
+
+    fn fetch_value<'a>(
+        &'a self,
+        uri: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<StreamValue>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut guard = self.0.lock().await;
+            guard
+                .get_value_by_uri(uri)
+                .await
+                .and_then(executor_value_to_stream)
+        })
+    }
+
+    fn shutdown<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            self.0.lock().await.destroy_all_sessions().await;
         })
     }
 }
@@ -117,6 +154,8 @@ fn stream_value_to_executor(v: StreamValue) -> Value {
                 .map(|(k, v)| (k, stream_value_to_executor(v)))
                 .collect(),
         ),
+        // BackendRef → CacheRef: lets the backend resolve the value from its named cache.
+        StreamValue::BackendRef(uri) => Value::CacheRef(uri),
     }
 }
 
@@ -126,7 +165,7 @@ fn executor_values_to_streams(map: HashMap<String, Value>) -> HashMap<String, St
         .collect()
 }
 
-fn executor_value_to_stream(v: Value) -> Option<StreamValue> {
+pub(crate) fn executor_value_to_stream(v: Value) -> Option<StreamValue> {
     match v {
         Value::Null => Some(StreamValue::Null),
         Value::Bool(b) => Some(StreamValue::Bool(b)),
@@ -146,6 +185,8 @@ fn executor_value_to_stream(v: Value) -> Option<StreamValue> {
                 .filter_map(|(k, v)| executor_value_to_stream(v).map(|sv| (k, sv)))
                 .collect(),
         )),
-        Value::Custom { .. } | Value::CacheRef(_) => None,
+        // CacheRef → BackendRef: the value lives on the backend.
+        Value::CacheRef(uri) => Some(StreamValue::BackendRef(uri)),
+        Value::Custom { .. } => None,
     }
 }

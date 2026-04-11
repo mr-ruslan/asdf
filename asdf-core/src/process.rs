@@ -71,6 +71,9 @@ pub struct ExecutionOutcome {
     pub aborted: bool,
     /// Error message when `success == false` and `aborted == false`.
     pub error: Option<String>,
+    /// Named-cache URIs for outputs that were stored on the backend.
+    /// Key = output name, value = backend URI `{session_id}/{model}/{op}/res{N}`.
+    pub cached_uris: HashMap<String, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +88,26 @@ pub trait ExecutorInterface: Send + Sync {
         &'a self,
         code: &'a CodeRef,
         inputs: HashMap<String, StreamValue>,
+        model_name: &'a str,
+        operation_name: &'a str,
+        cache_outputs: Vec<String>,
     ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>>;
+
+    /// Download a value cached on the backend by URI.
+    ///
+    /// Returns `None` when the backend does not support named caches or the
+    /// value has expired.  The default no-op is overridden in `asdf-executor`.
+    fn fetch_value<'a>(
+        &'a self,
+        _uri: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<StreamValue>> + Send + 'a>> {
+        Box::pin(async { None })
+    }
+
+    /// Called on interpreter shutdown — tear down sessions and background tasks.
+    fn shutdown<'a>(&'a self) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {})
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +123,9 @@ impl ExecutorInterface for MockExecutor {
         &'a self,
         _code: &'a CodeRef,
         _inputs: HashMap<String, StreamValue>,
+        _model_name: &'a str,
+        _operation_name: &'a str,
+        _cache_outputs: Vec<String>,
     ) -> Pin<Box<dyn Future<Output = ExecutionOutcome> + Send + 'a>> {
         Box::pin(async { ExecutionOutcome::default() })
     }
@@ -149,6 +174,8 @@ pub enum ProcessStmt {
     },
     /// `delay(N)` — sleep for N milliseconds.
     Delay(u64),
+    /// `delay(stream_ref)` — sleep for the number of milliseconds held by a stream.
+    DelayStream(QPath),
     /// `run(path)` — execute an operation by qualified path.
     Run(QPath),
     /// `set(target, value)` — directly assign a status value.
@@ -182,6 +209,8 @@ pub struct OperationResult {
     pub outputs: HashMap<String, StreamValue>,
     /// Captured stdout text (empty when nothing was printed).
     pub stdout: String,
+    /// Backend-cache URIs for outputs stored on the backend (opt-in hide mode).
+    pub cached_uris: HashMap<String, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +237,13 @@ pub struct ProcessContext {
     /// Incremented on every stream write — lets the WS push updates without
     /// conflating stream-change notifications with status-change events.
     pub stream_seq: Arc<watch::Sender<u64>>,
+    /// Stream names opted into backend-side caching ("hide" mode).
+    /// When a stream name appears here, its next operation output will be stored
+    /// on the backend and replaced with a `StreamValue::BackendRef` URI.
+    pub hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    /// Name of the model that owns this process — used to build deterministic
+    /// code fragment IDs (`{session_id}/{model_name}/{operation_name}`).
+    pub model_name: String,
 }
 
 impl ProcessContext {
@@ -319,6 +355,24 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                 ctx.set_phase(ProcessPhase::Idle);
             }
 
+            ProcessStmt::DelayStream(path) => {
+                let ms = ctx
+                    .scope
+                    .resolve_stream(&path)
+                    .and_then(|s| s.get())
+                    .and_then(|v| match v {
+                        StreamValue::Int(n) => Some(n as u64),
+                        StreamValue::Float(f) => Some(f as u64),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                if ms > 0 {
+                    ctx.set_phase(ProcessPhase::Sleeping);
+                    tokio::time::sleep(tokio::time::Duration::from_millis(ms)).await;
+                    ctx.set_phase(ProcessPhase::Idle);
+                }
+            }
+
             ProcessStmt::Run(path) => {
                 let Some(op) = ctx.scope.resolve_operation(&path) else {
                     warn!(path = %path.join("."), "run: operation not found in scope");
@@ -408,7 +462,24 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
         return mock_result(op);
     };
 
-    let outcome = ctx.executor.execute_op(code, inputs).await;
+    // Use the context model name and the operation's dot-joined path.
+    let model_name = ctx.model_name.clone();
+    let operation_name = op.name.join(".");
+
+    // Build cache_outputs: output stream names currently opted into hide mode.
+    let hidden = ctx.hidden_streams.read().await;
+    let cache_outputs: Vec<String> = op
+        .outputs
+        .iter()
+        .filter_map(|p| p.last().cloned())
+        .filter(|name| hidden.contains(name))
+        .collect();
+    drop(hidden);
+
+    let outcome = ctx
+        .executor
+        .execute_op(code, inputs, &model_name, &operation_name, cache_outputs)
+        .await;
 
     if outcome.aborted || outcome.error.is_some() {
         if outcome.aborted {
@@ -421,6 +492,7 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
             effects,
             outputs: HashMap::new(),
             stdout: outcome.stdout,
+            cached_uris: HashMap::new(),
         };
     }
 
@@ -474,6 +546,7 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
         effects,
         outputs,
         stdout: outcome.stdout,
+        cached_uris: outcome.cached_uris,
     }
 }
 
@@ -503,6 +576,7 @@ fn mock_result(op: &Arc<OperationDef>) -> OperationResult {
         effects,
         outputs: HashMap::new(),
         stdout: String::new(),
+        cached_uris: HashMap::new(),
     }
 }
 
@@ -511,6 +585,7 @@ fn stream_value_to_status_value(v: StreamValue) -> StatusValue {
         StreamValue::Bool(b) => StatusValue::Bool(b),
         StreamValue::Int(0) => StatusValue::Bool(false),
         StreamValue::Int(_) => StatusValue::Bool(true),
+        StreamValue::BackendRef(_) => StatusValue::Bool(true),
         other => StatusValue::Variant(format!("{other:?}")),
     }
 }
@@ -546,7 +621,13 @@ fn apply_outputs(result: &OperationResult, scope: &Arc<Scope>, status: &Arc<Stat
     for (name, val) in &result.outputs {
         let path = crate::model::qpath(name);
         if let Some(stream) = scope.resolve_stream(&path) {
-            stream.set(val.clone());
+            // When the backend cached this output, replace the value with a BackendRef.
+            let stored = if let Some(uri) = result.cached_uris.get(name) {
+                StreamValue::BackendRef(uri.clone())
+            } else {
+                val.clone()
+            };
+            stream.set(stored);
             // Mark stream as ready (has a value) and not null.
             let _ = status.set(&format!("{name}.ready"), StatusValue::Bool(true));
             let _ = status.set(&format!("{name}.null"), StatusValue::Bool(false));

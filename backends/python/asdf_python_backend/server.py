@@ -1,31 +1,39 @@
 """gRPC servicer and server entry-point for the Python backend.
 
-Protocol flow
--------------
+Protocol flow (v2)
+------------------
 GetInfo
-    ASDF connects and queries the backend's capabilities.
+    ASDF connects and queries the backend's capabilities, including
+    ``session_ttl_seconds``.
+
+CreateSession / ProlongSession / DestroySession
+    The interpreter creates a session on connect (namespaces code fragments
+    and named cached values), prolongs it at half its TTL, and destroys it on
+    shutdown.
+
+RegisterCode
+    Registers an inline code block.  When ``model_name`` and ``operation_name``
+    are provided the ID is deterministic:
+        ``{session_id}/{model_name}/{operation_name}``
 
 Execute (unary)
-    1. Resolve any ``cache_ref`` inputs from the local cache.
+    1. Resolve any ``cache_ref`` inputs from the caches.
     2. Convert remaining inputs with ``to_python``.
     3. Execute the operation (inline or registered function).
-    4. Convert the return value with ``to_proto``.
-    5. Cache each output and include the assigned IDs in ``cache_ids``.
+    4. Convert the return value.
+    5. For each output listed in ``request.cache_outputs``: store in the named
+       cache with the requested TTL, return a ``cache_ref`` URI and record the
+       URI in ``cached_uris``.
+    6. Cache all other outputs in the local LRU cache (``cache_ids``).
 
 StreamExecute (server-streaming)
-    Same input resolution as Execute.
-    If the function is a generator:
-      • Each ``yield`` sends ``ExecutionOutput(is_final=False)``.
-      • The ``return`` value (from ``StopIteration``) sends
-        ``ExecutionOutput(is_final=True, cache_ids=…)``.
-    If the function is plain:
-      • A single ``ExecutionOutput(is_final=True)`` is sent.
+    Same as Execute for plain functions.
+    For generators each ``yield`` produces ``is_final=False``; the ``return``
+    produces ``is_final=True`` (with ``cache_ids`` / ``cached_uris``).
 
-Inline code
-    When ``source_type == INLINE`` the ``uri`` field contains the raw
-    code block. The first non-empty line must be the argument-tuple
-    signature; remaining lines form the function body (see ``inline.py``).
-    ``Abort`` is injected into the execution context automatically.
+ProlongValues / ReleaseValues / GetValue
+    Manage named cached value TTLs.  The interpreter drives prolongation at
+    half-deadline using a doubling strategy.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ from __future__ import annotations
 import inspect
 import logging
 import sys
+import time
 import uuid
 from concurrent import futures
 from typing import Iterator
@@ -41,7 +50,7 @@ import grpc
 
 logger = logging.getLogger(__name__)
 
-from .cache import ValueCache
+from .cache import NamedValueCache, ValueCache
 from .exceptions import Abort
 from .inline import exec_inline
 from .proto import executor_pb2 as pb
@@ -49,17 +58,24 @@ from .proto import executor_pb2_grpc as rpc
 from .registry import get_function
 from .values import STANDARD_TYPES, to_proto, to_python
 
-_PROTOCOL_VERSION = "1"
+_PROTOCOL_VERSION = "2"
 _SCHEMES = ["python", "py"]
 _INLINE = 1     # pb.CodeSourceType.INLINE
 _FRAGMENT = 2   # pb.CodeSourceType.FRAGMENT
 
+# Default session TTL in seconds (1 hour).  Override via serve(session_ttl=…).
+_DEFAULT_SESSION_TTL = 3600
+
 
 class _ExecutorServicer(rpc.ExecutorServicer):
-    def __init__(self) -> None:
+    def __init__(self, session_ttl: int = _DEFAULT_SESSION_TTL) -> None:
         self._cache = ValueCache()
-        # Maps code_id → inline code string. Session-namespaced via session_id prefix.
+        self._named_cache = NamedValueCache()
+        # code_id → inline code string
         self._code_registry: dict[str, str] = {}
+        # session_id → expires_at (monotonic)
+        self._sessions: dict[str, float] = {}
+        self._session_ttl = session_ttl
 
     # ------------------------------------------------------------------
     # GetInfo
@@ -71,7 +87,67 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             schemes=_SCHEMES,
             runtime_version=f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}",
             supported_types=list(STANDARD_TYPES),
+            session_ttl_seconds=self._session_ttl,
         )
+
+    # ------------------------------------------------------------------
+    # Session lifecycle
+    # ------------------------------------------------------------------
+
+    def CreateSession(
+        self, request: pb.CreateSessionRequest, context: grpc.ServicerContext
+    ) -> pb.CreateSessionResponse:
+        self._sessions[request.session_id] = time.monotonic() + self._session_ttl
+        logger.info("create_session  session_id=%s ttl=%ds", request.session_id, self._session_ttl)
+        return pb.CreateSessionResponse(ttl_seconds=self._session_ttl)
+
+    def ProlongSession(
+        self, request: pb.ProlongSessionRequest, context: grpc.ServicerContext
+    ) -> pb.Ack:
+        self._sessions[request.session_id] = time.monotonic() + request.ttl_seconds
+        logger.debug("prolong_session  session_id=%s new_ttl=%ds", request.session_id, request.ttl_seconds)
+        return pb.Ack(ok=True)
+
+    def DestroySession(
+        self, request: pb.DestroySessionRequest, context: grpc.ServicerContext
+    ) -> pb.Ack:
+        self._sessions.pop(request.session_id, None)
+        self._named_cache.release_session(request.session_id)
+        prefix = request.session_id + "/"
+        stale = [k for k in self._code_registry if k.startswith(prefix)]
+        for k in stale:
+            del self._code_registry[k]
+        logger.info("destroy_session  session_id=%s", request.session_id)
+        return pb.Ack(ok=True)
+
+    # ------------------------------------------------------------------
+    # Value lifecycle
+    # ------------------------------------------------------------------
+
+    def ProlongValues(
+        self, request: pb.ProlongValuesRequest, context: grpc.ServicerContext
+    ) -> pb.Ack:
+        for uri in request.uris:
+            self._named_cache.prolong(uri, request.ttl_seconds)
+        logger.debug("prolong_values  count=%d ttl=%ds", len(request.uris), request.ttl_seconds)
+        return pb.Ack(ok=True)
+
+    def ReleaseValues(
+        self, request: pb.ReleaseValuesRequest, context: grpc.ServicerContext
+    ) -> pb.Ack:
+        for uri in request.uris:
+            self._named_cache.release(uri)
+        logger.debug("release_values  count=%d", len(request.uris))
+        return pb.Ack(ok=True)
+
+    def GetValue(
+        self, request: pb.GetValueRequest, context: grpc.ServicerContext
+    ) -> pb.GetValueResponse:
+        val = self._named_cache.get(request.uri)
+        if val is None:
+            context.abort(grpc.StatusCode.NOT_FOUND, f"value not found: {request.uri!r}")
+            return pb.GetValueResponse()
+        return pb.GetValueResponse(value=to_proto(val))
 
     # ------------------------------------------------------------------
     # RegisterCode
@@ -80,7 +156,12 @@ class _ExecutorServicer(rpc.ExecutorServicer):
     def RegisterCode(
         self, request: pb.RegisterRequest, context: grpc.ServicerContext
     ) -> pb.RegisterResponse:
-        code_id = f"{request.session_id}_{uuid.uuid4().hex[:8]}"
+        if request.model_name and request.operation_name:
+            # Deterministic ID: {session_id}/{model}/{operation}
+            code_id = f"{request.session_id}/{request.model_name}/{request.operation_name}"
+        else:
+            # Backward-compat fallback: random suffix
+            code_id = f"{request.session_id}_{uuid.uuid4().hex[:8]}"
         self._code_registry[code_id] = request.code
         logger.info("register  code_id=%s", code_id)
         return pb.RegisterResponse(code_id=code_id)
@@ -101,8 +182,6 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         if kwargs is None:
             return pb.ExecutionResult()
 
-        # Resolve the callable for REFERENCE type before entering the try block so
-        # that context.abort() propagates immediately (grpc mock raises in tests).
         func = None
         if code is None:
             func = get_function(request.uri)
@@ -123,9 +202,15 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             logger.warning("execute  code_id=%s → error: %s", label, exc)
             return pb.ExecutionResult(success=False, error=str(exc), stdout="")
 
-        outputs, cache_ids = self._convert_and_cache(result)
+        outputs, cache_ids, cached_uris = self._convert_selective(result, request)
         logger.info("execute  code_id=%s → ok outputs=%s", label, list(outputs.keys()))
-        return pb.ExecutionResult(success=True, outputs=outputs, cache_ids=cache_ids, stdout=stdout)
+        return pb.ExecutionResult(
+            success=True,
+            outputs=outputs,
+            cache_ids=cache_ids,
+            cached_uris=cached_uris,
+            stdout=stdout,
+        )
 
     # ------------------------------------------------------------------
     # StreamExecute
@@ -143,7 +228,6 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         if kwargs is None:
             return
 
-        # Resolve callable for REFERENCE type before the try block so context.abort propagates.
         func = None
         if code is None:
             func = get_function(request.uri)
@@ -154,9 +238,12 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         try:
             if code is not None:
                 result, stdout = exec_inline(code, kwargs)
-                outputs, cache_ids = self._convert_and_cache(result)
+                outputs, cache_ids, cached_uris = self._convert_selective(result, request)
                 logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
-                yield pb.ExecutionOutput(outputs=outputs, is_final=True, cache_ids=cache_ids, stdout=stdout)
+                yield pb.ExecutionOutput(
+                    outputs=outputs, is_final=True, cache_ids=cache_ids,
+                    cached_uris=cached_uris, stdout=stdout,
+                )
                 return
 
             if inspect.isgeneratorfunction(func):
@@ -166,20 +253,30 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                 try:
                     while True:
                         yielded = next(gen)
-                        outputs, _ = self._convert_and_cache(yielded)
+                        # Intermediate yields: LRU-cache only, no named caching
+                        outputs, cache_ids, _ = self._convert_selective(yielded, None)
                         logger.debug("stream_execute  code_id=%s → yield #%d", label, n)
                         n += 1
                         yield pb.ExecutionOutput(outputs=outputs, is_final=False, stdout="")
                 except StopIteration as stop:
                     return_value = stop.value
-                final_outputs, cache_ids = self._convert_and_cache(return_value)
-                logger.info("stream_execute  code_id=%s → final (%d yields) outputs=%s", label, n, list(final_outputs.keys()))
-                yield pb.ExecutionOutput(outputs=final_outputs, is_final=True, cache_ids=cache_ids, stdout="")
+                final_outputs, final_cache_ids, cached_uris = self._convert_selective(return_value, request)
+                logger.info(
+                    "stream_execute  code_id=%s → final (%d yields) outputs=%s",
+                    label, n, list(final_outputs.keys()),
+                )
+                yield pb.ExecutionOutput(
+                    outputs=final_outputs, is_final=True,
+                    cache_ids=final_cache_ids, cached_uris=cached_uris, stdout="",
+                )
             else:
                 result = func(**kwargs)
-                outputs, cache_ids = self._convert_and_cache(result)
+                outputs, cache_ids, cached_uris = self._convert_selective(result, request)
                 logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
-                yield pb.ExecutionOutput(outputs=outputs, is_final=True, cache_ids=cache_ids, stdout="")
+                yield pb.ExecutionOutput(
+                    outputs=outputs, is_final=True, cache_ids=cache_ids,
+                    cached_uris=cached_uris, stdout="",
+                )
         except Abort as exc:
             logger.info("stream_execute  code_id=%s → aborted: %s", label, exc)
             context.set_details(f"ABORTED:{exc}")
@@ -206,7 +303,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         request: pb.ExecutionRequest,
         context: grpc.ServicerContext,
     ) -> tuple[str | None, str | None]:
-        """Return (code_string, label) for inline/fragment types, or (None, label) for references.
+        """Return (code_string, label) or (None, label) for references.
 
         Returns (None, None) if the context has been aborted.
         """
@@ -217,10 +314,8 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                 return None, None
             return code, request.uri
         if request.source_type == _INLINE:
-            # Legacy inline path: derive a short label from the URI hash.
             label = f"inline:{hash(request.uri) & 0xFFFF:04x}"
             return request.uri, label
-        # REFERENCE: no code to inline-execute, caller uses get_function.
         return None, request.uri
 
     def _resolve_inputs(
@@ -228,15 +323,20 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         request: pb.ExecutionRequest,
         context: grpc.ServicerContext,
     ) -> dict[str, object] | None:
-        """Resolve cache_refs and convert all inputs to Python objects."""
+        """Resolve cache_refs (named and LRU) and convert inputs to Python objects."""
         kwargs: dict[str, object] = {}
         for name, proto_val in request.inputs.items():
             if proto_val.WhichOneof("kind") == "cache_ref":
-                cached = self._cache.get(proto_val.cache_ref)
+                ref = proto_val.cache_ref
+                # Try named cache first (URIs contain '/'), then LRU cache.
+                if "/" in ref:
+                    cached = self._named_cache.get(ref)
+                else:
+                    cached = self._cache.get(ref)
                 if cached is None:
                     context.abort(
                         grpc.StatusCode.NOT_FOUND,
-                        f"cache miss for ref '{proto_val.cache_ref}' in input '{name}'",
+                        f"cache miss for ref '{ref}' in input '{name}'",
                     )
                     return None
                 kwargs[name] = cached
@@ -244,28 +344,63 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                 kwargs[name] = to_python(proto_val)
         return kwargs
 
-    def _convert_and_cache(
-        self, result: object
-    ) -> tuple[dict[str, pb.Value], dict[str, str]]:
-        """Convert a Python result to proto outputs and cache each value."""
-        if result is None:
-            return {}, {}
+    def _extract_session_model_op(self, uri: str) -> tuple[str, str, str]:
+        """Parse session_id, model, operation from a FRAGMENT URI.
 
-        if isinstance(result, dict):
-            raw: dict[str, object] = result
-        else:
-            raw = {"result": result}
+        URI format: {session_id}/{model_name}/{operation_name}
+        The session_id is a UUID (contains hyphens).
+        """
+        parts = uri.split("/", 2)
+        if len(parts) == 3:
+            # session_id may itself contain hyphens but the UUID is the first
+            # 36-character segment; model and operation follow.
+            return parts[0], parts[1], parts[2]
+        # Fallback for legacy {session_id}_{random} style IDs
+        return uri, "unknown", "unknown"
+
+    def _convert_selective(
+        self,
+        result: object,
+        request: pb.ExecutionRequest | None,
+    ) -> tuple[dict[str, pb.Value], dict[str, str], dict[str, str]]:
+        """Convert a Python result to proto outputs.
+
+        Outputs listed in ``request.cache_outputs`` are stored in the named
+        cache; all others are stored in the LRU cache.
+
+        Returns ``(outputs, cache_ids, cached_uris)``.
+        """
+        if result is None:
+            return {}, {}, {}
+
+        raw: dict[str, object] = result if isinstance(result, dict) else {"result": result}
+
+        cache_output_names: set[str] = set()
+        value_ttl: int = 0
+        session_id = model_name = op_name = ""
+        if request is not None and request.cache_outputs and request.value_ttl_seconds > 0:
+            cache_output_names = set(request.cache_outputs)
+            value_ttl = request.value_ttl_seconds
+            session_id, model_name, op_name = self._extract_session_model_op(request.uri)
 
         outputs: dict[str, pb.Value] = {}
         cache_ids: dict[str, str] = {}
+        cached_uris: dict[str, str] = {}
+
         for key, val in raw.items():
-            outputs[key] = to_proto(val)
-            cache_ids[key] = self._cache.store(val)
+            if key in cache_output_names:
+                uri = self._named_cache.next_uri(session_id, model_name, op_name)
+                self._named_cache.store(uri, val, value_ttl)
+                outputs[key] = pb.Value(cache_ref=uri)
+                cached_uris[key] = uri
+            else:
+                outputs[key] = to_proto(val)
+                cache_ids[key] = self._cache.store(val)
 
-        return outputs, cache_ids
+        return outputs, cache_ids, cached_uris
 
 
-def serve(port: int = 50051) -> None:
+def serve(port: int = 50051, session_ttl: int = _DEFAULT_SESSION_TTL) -> None:
     """Start the gRPC server and block until interrupted."""
     logging.basicConfig(
         level=logging.DEBUG,
@@ -273,7 +408,7 @@ def serve(port: int = 50051) -> None:
         datefmt="%H:%M:%S",
     )
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
-    rpc.add_ExecutorServicer_to_server(_ExecutorServicer(), server)
+    rpc.add_ExecutorServicer_to_server(_ExecutorServicer(session_ttl=session_ttl), server)
     address = f"[::]:{port}"
     server.add_insecure_port(address)
     server.start()

@@ -16,7 +16,8 @@
       "Bash(docker compose:*)",
       "Bash(docker ps:*)",
       "Bash(docker exec:*)",
-      "Bash(docker build:*)"
+      "Bash(docker build:*)",
+      "Bash(python3 -m pytest backends/python/tests/ -q)"
     ]
   }
 }

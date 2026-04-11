@@ -299,5 +299,8 @@ async fn main() -> anyhow::Result<()> {
         .context("REPL thread panicked")??;
     }
 
+    // 10. Shutdown: destroy backend sessions and free resources.
+    state.read().await.shutdown().await;
+
     Ok(())
 }

@@ -44,6 +44,21 @@ class ExecutorStub(object):
                 request_serializer=executor__pb2.Empty.SerializeToString,
                 response_deserializer=executor__pb2.BackendInfo.FromString,
                 _registered_method=True)
+        self.CreateSession = channel.unary_unary(
+                '/asdf.executor.Executor/CreateSession',
+                request_serializer=executor__pb2.CreateSessionRequest.SerializeToString,
+                response_deserializer=executor__pb2.CreateSessionResponse.FromString,
+                _registered_method=True)
+        self.ProlongSession = channel.unary_unary(
+                '/asdf.executor.Executor/ProlongSession',
+                request_serializer=executor__pb2.ProlongSessionRequest.SerializeToString,
+                response_deserializer=executor__pb2.Ack.FromString,
+                _registered_method=True)
+        self.DestroySession = channel.unary_unary(
+                '/asdf.executor.Executor/DestroySession',
+                request_serializer=executor__pb2.DestroySessionRequest.SerializeToString,
+                response_deserializer=executor__pb2.Ack.FromString,
+                _registered_method=True)
         self.RegisterCode = channel.unary_unary(
                 '/asdf.executor.Executor/RegisterCode',
                 request_serializer=executor__pb2.RegisterRequest.SerializeToString,
@@ -64,6 +79,21 @@ class ExecutorStub(object):
                 request_serializer=executor__pb2.TaskId.SerializeToString,
                 response_deserializer=executor__pb2.Ack.FromString,
                 _registered_method=True)
+        self.ProlongValues = channel.unary_unary(
+                '/asdf.executor.Executor/ProlongValues',
+                request_serializer=executor__pb2.ProlongValuesRequest.SerializeToString,
+                response_deserializer=executor__pb2.Ack.FromString,
+                _registered_method=True)
+        self.ReleaseValues = channel.unary_unary(
+                '/asdf.executor.Executor/ReleaseValues',
+                request_serializer=executor__pb2.ReleaseValuesRequest.SerializeToString,
+                response_deserializer=executor__pb2.Ack.FromString,
+                _registered_method=True)
+        self.GetValue = channel.unary_unary(
+                '/asdf.executor.Executor/GetValue',
+                request_serializer=executor__pb2.GetValueRequest.SerializeToString,
+                response_deserializer=executor__pb2.GetValueResponse.FromString,
+                _registered_method=True)
 
 
 class ExecutorServicer(object):
@@ -76,6 +106,28 @@ class ExecutorServicer(object):
 
     def GetInfo(self, request, context):
         """Called on connect: ASDF queries the backend for its capabilities.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateSession(self, request, context):
+        """Create a session on the backend. The session namespaces code fragments
+        and cached values; it is automatically cleaned up when its TTL expires.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ProlongSession(self, request, context):
+        """Extend an existing session's TTL.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DestroySession(self, request, context):
+        """Explicitly destroy a session and release all its resources.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -112,6 +164,27 @@ class ExecutorServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ProlongValues(self, request, context):
+        """Extend the TTL of one or more named cached values.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReleaseValues(self, request, context):
+        """Release named cached values before their TTL expires.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetValue(self, request, context):
+        """Retrieve a named cached value by URI (for unhide or cross-backend transfer).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ExecutorServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -119,6 +192,21 @@ def add_ExecutorServicer_to_server(servicer, server):
                     servicer.GetInfo,
                     request_deserializer=executor__pb2.Empty.FromString,
                     response_serializer=executor__pb2.BackendInfo.SerializeToString,
+            ),
+            'CreateSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateSession,
+                    request_deserializer=executor__pb2.CreateSessionRequest.FromString,
+                    response_serializer=executor__pb2.CreateSessionResponse.SerializeToString,
+            ),
+            'ProlongSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.ProlongSession,
+                    request_deserializer=executor__pb2.ProlongSessionRequest.FromString,
+                    response_serializer=executor__pb2.Ack.SerializeToString,
+            ),
+            'DestroySession': grpc.unary_unary_rpc_method_handler(
+                    servicer.DestroySession,
+                    request_deserializer=executor__pb2.DestroySessionRequest.FromString,
+                    response_serializer=executor__pb2.Ack.SerializeToString,
             ),
             'RegisterCode': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterCode,
@@ -139,6 +227,21 @@ def add_ExecutorServicer_to_server(servicer, server):
                     servicer.Terminate,
                     request_deserializer=executor__pb2.TaskId.FromString,
                     response_serializer=executor__pb2.Ack.SerializeToString,
+            ),
+            'ProlongValues': grpc.unary_unary_rpc_method_handler(
+                    servicer.ProlongValues,
+                    request_deserializer=executor__pb2.ProlongValuesRequest.FromString,
+                    response_serializer=executor__pb2.Ack.SerializeToString,
+            ),
+            'ReleaseValues': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReleaseValues,
+                    request_deserializer=executor__pb2.ReleaseValuesRequest.FromString,
+                    response_serializer=executor__pb2.Ack.SerializeToString,
+            ),
+            'GetValue': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetValue,
+                    request_deserializer=executor__pb2.GetValueRequest.FromString,
+                    response_serializer=executor__pb2.GetValueResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -173,6 +276,87 @@ class Executor(object):
             '/asdf.executor.Executor/GetInfo',
             executor__pb2.Empty.SerializeToString,
             executor__pb2.BackendInfo.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/CreateSession',
+            executor__pb2.CreateSessionRequest.SerializeToString,
+            executor__pb2.CreateSessionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ProlongSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/ProlongSession',
+            executor__pb2.ProlongSessionRequest.SerializeToString,
+            executor__pb2.Ack.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DestroySession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/DestroySession',
+            executor__pb2.DestroySessionRequest.SerializeToString,
+            executor__pb2.Ack.FromString,
             options,
             channel_credentials,
             insecure,
@@ -281,6 +465,87 @@ class Executor(object):
             '/asdf.executor.Executor/Terminate',
             executor__pb2.TaskId.SerializeToString,
             executor__pb2.Ack.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ProlongValues(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/ProlongValues',
+            executor__pb2.ProlongValuesRequest.SerializeToString,
+            executor__pb2.Ack.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReleaseValues(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/ReleaseValues',
+            executor__pb2.ReleaseValuesRequest.SerializeToString,
+            executor__pb2.Ack.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetValue(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/asdf.executor.Executor/GetValue',
+            executor__pb2.GetValueRequest.SerializeToString,
+            executor__pb2.GetValueResponse.FromString,
             options,
             channel_credentials,
             insecure,

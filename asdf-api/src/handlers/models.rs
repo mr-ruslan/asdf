@@ -146,6 +146,7 @@ fn stream_value_to_json(v: &StreamValue) -> Value {
         }
         StreamValue::List(items) => Value::Array(items.iter().map(stream_value_to_json).collect()),
         StreamValue::Null => Value::Null,
+        StreamValue::BackendRef(uri) => json!({"$ref": uri}),
     }
 }
 

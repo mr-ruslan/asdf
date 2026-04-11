@@ -155,6 +155,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .stream-null  { background: transparent; color: var(--border); border: 1px solid var(--border); }
 .val-edit { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0; transition: opacity .15s; }
 .val-item:hover .val-edit { opacity: 1; }
+.val-hide { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0.4; transition: opacity .15s, color .15s; }
+.val-item:hover .val-hide { opacity: 1; }
+.val-hide.active { opacity: 1; color: var(--accent); }
+.ref-badge { font-family: var(--mono); font-size: 9px; font-weight: 700; background: #1a1a2e; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; cursor: default; }
 .val-edit:hover { color: var(--accent); background: var(--panel2); }
 .val-input { background: var(--panel2); border: 1px solid var(--accent); border-radius: 3px; color: var(--text); font-family: var(--mono); font-size: 11px; padding: 2px 5px; width: 80px; }
 
@@ -439,6 +443,17 @@ function connectWS(model) {
   ws.onerror = () => ws.close();
 }
 
+function sendWs(obj) {
+  if (S.ws && S.ws.readyState === WebSocket.OPEN) {
+    S.ws.send(JSON.stringify(obj));
+  }
+}
+
+function toggleStreamHidden(name) {
+  const hidden = (S.liveState?.hidden_streams ?? []).includes(name);
+  sendWs({ type: 'set_stream_hidden', stream: name, hidden: !hidden });
+}
+
 function setWsDot(connected) {
   document.getElementById('ws-indicator').classList.toggle('connected', connected);
   document.getElementById('ws-label').textContent = connected ? 'Live' : 'Reconnecting…';
@@ -518,24 +533,34 @@ function renderStatusList(def, live) {
   }).join('');
 }
 
+function renderStreamValue(rawVal) {
+  if (rawVal === null || rawVal === undefined) return { html: 'null', cls: 'null' };
+  if (typeof rawVal === 'object' && rawVal.$ref) {
+    return { html: `<span class="ref-badge" title="${rawVal.$ref}">&lt;ref&gt;</span>`, cls: '' };
+  }
+  const val = JSON.stringify(rawVal);
+  return { html: val, cls: valClass(val) };
+}
+
 function renderStreamList(def, live) {
   const el = document.getElementById('stream-list');
   if (!def || !def.streams.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
+  const hiddenSet = new Set(live?.hidden_streams ?? []);
   el.innerHTML = def.streams.map(s => {
     const rawVal = live?.streams?.[s.name];
-    const val = rawVal === null || rawVal === undefined ? 'null' : JSON.stringify(rawVal);
-    const cls = valClass(val);
+    const { html: valHtml, cls } = renderStreamValue(rawVal);
     const readyVal = live?.statuses?.[s.name + '.ready']?.value;
     const ready = readyVal === 'true';
-    const nullVal = live?.statuses?.[s.name + '.null']?.value;
-    const isNull = nullVal === 'true';
     const badge = ready
       ? `<span id="sbadge-${s.name}" class="stream-badge stream-ready">ready</span>`
       : `<span id="sbadge-${s.name}" class="stream-badge stream-null">null</span>`;
+    const isHidden = hiddenSet.has(s.name);
+    const hideBtn = `<button id="seye-${s.name}" class="val-hide${isHidden ? ' active' : ''}" title="${isHidden ? 'Unhide stream' : 'Hide stream (cache on backend)'}" onclick="toggleStreamHidden('${s.name}')">👁</button>`;
     return `<div class="val-item">
       <span class="val-key">${s.name}</span>
       ${badge}
-      <span class="val-value ${cls}" id="stv-${s.name}">${val}</span>
+      <span class="val-value ${cls}" id="stv-${s.name}">${valHtml}</span>
+      ${hideBtn}
       <button class="val-edit" title="Set value" onclick="editStream('${s.name}', ${JSON.stringify(rawVal ?? null)})">✎</button>
     </div>`;
   }).join('');
@@ -555,20 +580,27 @@ function updateLiveUI() {
     el.textContent = val;
     el.className = `val-value ${valClass(val)}`;
   }
-  // Update stream values and ready badges in right panel
+  // Update stream values, ready badges, and eye buttons in right panel
+  const hiddenSet = new Set(live.hidden_streams ?? []);
   for (const s of (def.streams || [])) {
     const el = document.getElementById(`stv-${s.name}`);
     if (el) {
       const raw = live.streams?.[s.name];
-      const val = raw === null || raw === undefined ? 'null' : JSON.stringify(raw);
-      el.textContent = val;
-      el.className = `val-value ${valClass(val)}`;
+      const { html: valHtml, cls } = renderStreamValue(raw);
+      el.innerHTML = valHtml;
+      el.className = `val-value ${cls}`;
     }
     const badge = document.getElementById(`sbadge-${s.name}`);
     if (badge) {
       const ready = live.statuses?.[s.name + '.ready']?.value === 'true';
       badge.textContent = ready ? 'ready' : 'null';
       badge.className = `stream-badge ${ready ? 'stream-ready' : 'stream-null'}`;
+    }
+    const eyeBtn = document.getElementById(`seye-${s.name}`);
+    if (eyeBtn) {
+      const isHidden = hiddenSet.has(s.name);
+      eyeBtn.classList.toggle('active', isHidden);
+      eyeBtn.title = isHidden ? 'Unhide stream' : 'Hide stream (cache on backend)';
     }
   }
   // Update graph node labels

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use tokio_stream::StreamExt as _;
 use tracing::debug;
 
-use crate::client::{ExecOutput, ExecRequest};
+use crate::client::{ExecOutput, ExecRequest, ExecResult};
 use crate::error::ExecutorError;
 use crate::proto::CodeSourceType;
 use crate::registry::BackendRegistry;
@@ -31,54 +31,35 @@ impl BackendExecutor {
     }
 
     /// Register a backend by connecting to its gRPC server at `addr`.
-    ///
-    /// The backend's `GetInfo` response determines which schemes it handles.
     pub async fn register_backend(&mut self, addr: &str) -> Result<(), ExecutorError> {
         self.registry.register(addr).await
     }
 
     /// Register an inline code block on the backend that handles `scheme`.
-    ///
-    /// Returns the session-scoped `code_id` to use as the URI in subsequent
-    /// `execute_full` / `stream_execute` calls with `source_type = Fragment`.
-    /// Repeated calls with the same code string are deduplicated locally.
     pub async fn get_or_register_code(
         &mut self,
         scheme: &str,
         code: &str,
+        model_name: &str,
+        op_name: &str,
     ) -> Result<String, ExecutorError> {
         self.registry
             .get_mut(scheme)
             .ok_or_else(|| ExecutorError::BackendNotFound(scheme.to_owned()))?
-            .get_or_register_code(code)
+            .get_or_register_code(code, model_name, op_name)
             .await
     }
 
-    /// Execute a function on the backend that handles `scheme`.
-    ///
-    /// Returns the named output values from the function's return statement.
-    pub async fn execute(
-        &mut self,
-        scheme: &str,
-        uri: &str,
-        source_type: CodeSourceType,
-        inputs: HashMap<String, Value>,
-    ) -> Result<HashMap<String, Value>, ExecutorError> {
-        let (outputs, _stdout, _aborted, _error) =
-            self.execute_full(scheme, uri, source_type, inputs).await?;
-        Ok(outputs)
-    }
-
-    /// Like `execute` but also returns stdout, aborted flag, and error string.
-    ///
-    /// Returns `Ok((outputs, stdout, aborted, error))`.
+    /// Execute a function on the backend, returning the full `ExecResult`.
     pub async fn execute_full(
         &mut self,
         scheme: &str,
         uri: &str,
         source_type: CodeSourceType,
         inputs: HashMap<String, Value>,
-    ) -> Result<(HashMap<String, Value>, String, bool, Option<String>), ExecutorError> {
+        cache_outputs: Vec<String>,
+        value_ttl_seconds: u32,
+    ) -> Result<ExecResult, ExecutorError> {
         let client = self
             .registry
             .get_mut(scheme)
@@ -93,29 +74,27 @@ impl BackendExecutor {
             inputs,
             env: HashMap::new(),
             config: HashMap::new(),
+            cache_outputs,
+            value_ttl_seconds,
         };
 
-        let result = client.execute(req).await?;
-        let error = if !result.success && !result.aborted {
-            Some(result.error.clone())
-        } else {
-            None
-        };
-        Ok((result.outputs, result.stdout, result.aborted, error))
+        client.execute(req).await
     }
 
     /// Execute a generator function, streaming intermediate yields via `on_output`.
     ///
-    /// `on_output` is called once per `yield` in the Python function with that
-    /// yield's output values. The final return value is returned from this method.
+    /// Returns a final `ExecResult` (from the function's `return` statement).
+    #[allow(clippy::too_many_arguments)]
     pub async fn stream_execute(
         &mut self,
         scheme: &str,
         uri: &str,
         source_type: CodeSourceType,
         inputs: HashMap<String, Value>,
+        cache_outputs: Vec<String>,
+        value_ttl_seconds: u32,
         mut on_output: impl FnMut(HashMap<String, Value>),
-    ) -> Result<HashMap<String, Value>, ExecutorError> {
+    ) -> Result<ExecResult, ExecutorError> {
         let client = self
             .registry
             .get_mut(scheme)
@@ -130,21 +109,55 @@ impl BackendExecutor {
             inputs,
             env: HashMap::new(),
             config: HashMap::new(),
+            cache_outputs,
+            value_ttl_seconds,
         };
 
         let mut stream = client.stream_execute(req).await?;
-        let mut final_outputs = HashMap::new();
+        let mut final_result = ExecResult {
+            outputs: HashMap::new(),
+            effects: HashMap::new(),
+            stdout: String::new(),
+            aborted: false,
+            success: true,
+            error: String::new(),
+            cached_uris: HashMap::new(),
+        };
 
         while let Some(item) = stream.next().await {
-            let ExecOutput { outputs, is_final } = item?;
+            let ExecOutput {
+                outputs,
+                is_final,
+                cached_uris,
+            } = item?;
             if is_final {
-                final_outputs = outputs;
+                final_result.outputs = outputs;
+                final_result.cached_uris = cached_uris;
             } else {
                 on_output(outputs);
             }
         }
 
-        Ok(final_outputs)
+        Ok(final_result)
+    }
+
+    /// Retrieve a named-cache value by URI.
+    ///
+    /// Finds the client whose session owns this URI and calls `get_value`.
+    pub async fn get_value_by_uri(&mut self, uri: &str) -> Option<Value> {
+        for client in self.registry.clients_mut() {
+            if uri.starts_with(&client.session_id) {
+                return client.get_value(uri).await.ok();
+            }
+        }
+        None
+    }
+
+    /// Destroy sessions on all registered backends.
+    pub async fn destroy_all_sessions(&mut self) {
+        for client in self.registry.clients_mut() {
+            let _ = client.destroy_session().await;
+        }
     }
 }
 

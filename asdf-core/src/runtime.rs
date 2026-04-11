@@ -69,6 +69,8 @@ pub struct ModelInstance {
     pub stream_seq: Arc<watch::Sender<u64>>,
     /// Live process phase receivers keyed by process name.
     pub process_phases: HashMap<String, watch::Receiver<ProcessPhase>>,
+    /// Stream names currently opted into backend-side value caching ("hide" mode).
+    pub hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
     _process_handles: Vec<JoinHandle<()>>,
     _goal_handles: Vec<JoinHandle<()>>,
 }
@@ -132,6 +134,22 @@ impl ModelInstance {
     /// Subscribe to stream-change notifications.
     pub fn stream_seq_rx(&self) -> watch::Receiver<u64> {
         self.stream_seq.subscribe()
+    }
+
+    /// Toggle "hide" mode for a stream: when `hidden = true`, the next operation
+    /// that produces this stream will cache it on the backend instead of downloading it.
+    pub async fn set_stream_hidden(&self, stream: &str, hidden: bool) {
+        let mut set = self.hidden_streams.write().await;
+        if hidden {
+            set.insert(stream.to_owned());
+        } else {
+            set.remove(stream);
+        }
+    }
+
+    /// Return the names of all currently hidden streams.
+    pub async fn hidden_streams_snapshot(&self) -> Vec<String> {
+        self.hidden_streams.read().await.iter().cloned().collect()
     }
 
     /// Copy the output log into a Vec (most recent lines, up to `limit`).
@@ -279,6 +297,18 @@ impl Interpreter {
         self.instances.get(model).cloned()
     }
 
+    /// Download a backend-cached value by URI.
+    ///
+    /// Delegates to the executor's `fetch_value` method (no-op on `MockExecutor`).
+    pub async fn fetch_backend_value(&self, uri: &str) -> Option<StreamValue> {
+        self.executor.fetch_value(uri).await
+    }
+
+    /// Shut down the executor (destroys backend sessions, stops background tasks).
+    pub async fn shutdown(&self) {
+        self.executor.shutdown().await;
+    }
+
     // -----------------------------------------------------------------------
     // Internal: model instantiation
     // -----------------------------------------------------------------------
@@ -326,6 +356,8 @@ impl Interpreter {
         let stop_notify = Arc::new(Notify::new());
         let output_log = Arc::new(Mutex::new(VecDeque::new()));
 
+        let hidden_streams = Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new()));
+
         let instance = Arc::new(ModelInstance {
             def: Arc::new(def),
             scope,
@@ -334,6 +366,7 @@ impl Interpreter {
             stop_notify,
             output_log,
             stream_seq,
+            hidden_streams,
             process_phases: HashMap::new(),
             _process_handles: Vec::new(),
             _goal_handles: Vec::new(),
@@ -387,6 +420,8 @@ impl Interpreter {
                 output_log: Arc::clone(&instance.output_log),
                 phase_tx: Arc::new(phase_tx),
                 stream_seq: Arc::clone(&instance.stream_seq),
+                hidden_streams: Arc::clone(&instance.hidden_streams),
+                model_name: model_name.to_owned(),
             };
             let handle = tokio::spawn(execute_process(proc_def, ctx));
             process_handles.push(handle);
@@ -420,6 +455,8 @@ impl Interpreter {
                 Arc::clone(&stopped),
                 Arc::clone(&stop_notify),
                 Arc::clone(&instance.stream_seq),
+                Arc::clone(&instance.hidden_streams),
+                model_name.to_owned(),
             ));
             goal_handles.push(handle);
             debug!(model = model_name, goal = goal_name, "goal monitor spawned");
@@ -434,6 +471,7 @@ impl Interpreter {
             stop_notify: Arc::clone(&stop_notify),
             output_log: Arc::clone(&instance.output_log),
             stream_seq: Arc::clone(&instance.stream_seq),
+            hidden_streams: Arc::clone(&instance.hidden_streams),
             process_phases,
             _process_handles: process_handles,
             _goal_handles: goal_handles,
@@ -583,6 +621,8 @@ async fn run_goal_monitor(
     stopped: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
     stream_seq: Arc<watch::Sender<u64>>,
+    hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    model_name: String,
 ) {
     info!(goal = %goal.name, "goal monitor active");
 
@@ -623,6 +663,8 @@ async fn run_goal_monitor(
                             output_log: Arc::clone(&output_log),
                             phase_tx: Arc::new(phase_tx),
                             stream_seq: Arc::clone(&stream_seq),
+                            hidden_streams: Arc::clone(&hidden_streams),
+                            model_name: model_name.clone(),
                         };
 
                         let result = crate::process::run_operation_pub(&op, &ctx).await;

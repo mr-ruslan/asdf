@@ -39,6 +39,9 @@ pub enum StreamValue {
     Record(HashMap<String, StreamValue>),
     List(Vec<StreamValue>),
     Null,
+    /// Value stored on a backend; URI = `{session_id}/{model}/{op}/res{N}`.
+    /// The value itself remains on the backend until explicitly fetched.
+    BackendRef(String),
 }
 
 // ---------------------------------------------------------------------------

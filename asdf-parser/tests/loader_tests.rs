@@ -148,3 +148,64 @@ fn test_load_task_processes_and_goals() {
     assert!(task.processes.contains(&"p".to_owned()));
     assert!(task.goals.contains(&"g".to_owned()));
 }
+
+#[test]
+fn test_load_fragment_resolves_named_code_ref() {
+    use asdf_core::operation::CodeRef;
+
+    let pre = preprocessor::preprocess(
+        r#"
+        fragment ping = sh @ {:
+            (IP)
+            ping -c1 "$IP" > /dev/null && echo 1 || echo 0
+        :}
+
+        model net {
+            stream host_ip: String = "1.2.3.4"
+            status host_up: Bool = 0
+
+            operation check_host {
+                in: [host_ip]
+                out: [&host_up]
+                code: ping
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    let prog = parser::parse(&pre.source).unwrap();
+    let defs = loader::load_program(&prog, &pre.inline_blocks).unwrap();
+
+    let op = defs["net"].operations.get("check_host").unwrap();
+    match &op.code {
+        Some(CodeRef::Inline { backend, code }) => {
+            assert_eq!(backend, "sh");
+            assert!(code.contains("ping"), "expected ping body, got: {code}");
+        }
+        other => panic!("expected Inline CodeRef, got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_load_file_backup_example() {
+    let src = std::fs::read_to_string("../examples/05_file_backup.asdf").unwrap();
+    let pre = preprocessor::preprocess(&src).unwrap();
+    let prog = parser::parse(&pre.source).unwrap();
+    let defs = loader::load_program(&prog, &pre.inline_blocks).unwrap();
+
+    let model = &defs["file_backup"];
+
+    // check_dest_host uses `code: ping_check` (named fragment → resolved to Inline)
+    let check_dest = model.operations.get("check_dest_host").unwrap();
+    assert!(
+        matches!(&check_dest.code, Some(asdf_core::operation::CodeRef::Inline { backend, .. }) if backend == "sh"),
+        "check_dest_host should resolve to sh inline code"
+    );
+
+    // copy_direct uses `code: copy_to_server` (named fragment)
+    let copy_direct = model.operations.get("copy_direct").unwrap();
+    assert!(
+        matches!(&copy_direct.code, Some(asdf_core::operation::CodeRef::Inline { backend, .. }) if backend == "sh"),
+        "copy_direct should resolve to sh inline code"
+    );
+}

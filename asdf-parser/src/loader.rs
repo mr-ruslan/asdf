@@ -38,6 +38,27 @@ pub fn load_program(
 ) -> Result<HashMap<String, ModelDef>, RuntimeError> {
     let mut defs: HashMap<String, ModelDef> = HashMap::new();
 
+    // Collect top-level fragment declarations, resolving their inline code.
+    let mut fragments: HashMap<String, CodeRef> = HashMap::new();
+    for decl in &program.decls {
+        if let TopLevelDecl::Fragment(f) = decl {
+            let code = f
+                .inline_ref
+                .strip_prefix("__inline_")
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|n| inline_blocks.get(n))
+                .map(|b| b.content.clone())
+                .unwrap_or_else(|| f.inline_ref.clone());
+            fragments.insert(
+                f.name.clone(),
+                CodeRef::Inline {
+                    backend: f.backend.clone(),
+                    code,
+                },
+            );
+        }
+    }
+
     // Collect all top-level model declarations.
     let mut ast_models: HashMap<String, &ast::ModelDecl> = HashMap::new();
     for decl in &program.decls {
@@ -48,7 +69,7 @@ pub fn load_program(
 
     // Build each top-level model.
     for (name, decl) in &ast_models {
-        let model = build_model(decl, None, &ast_models, inline_blocks)?;
+        let model = build_model(decl, None, &ast_models, inline_blocks, &fragments)?;
         // Extract nested models into the flat map.
         collect_nested(&model, &mut defs);
         defs.insert(name.clone(), model);
@@ -77,6 +98,7 @@ fn build_model(
     _prefix: Option<&str>,
     _all: &HashMap<String, &ast::ModelDecl>,
     inline_blocks: &[InlineBlock],
+    fragments: &HashMap<String, CodeRef>,
 ) -> Result<ModelDef, RuntimeError> {
     let mut def = ModelDef {
         name: decl.name.clone(),
@@ -146,7 +168,7 @@ fn build_model(
             }
 
             ModelMember::Operation(op) => {
-                let op_def = build_operation(op, &status_types, inline_blocks)?;
+                let op_def = build_operation(op, &status_types, inline_blocks, fragments)?;
                 def.operations.insert(op.name.clone(), op_def);
             }
 
@@ -171,7 +193,8 @@ fn build_model(
             }
 
             ModelMember::Model(nested) => {
-                let nested_def = build_model(nested, Some(&decl.name), _all, inline_blocks)?;
+                let nested_def =
+                    build_model(nested, Some(&decl.name), _all, inline_blocks, fragments)?;
                 def.nested.insert(nested.name.clone(), nested_def);
             }
         }
@@ -254,6 +277,7 @@ fn build_operation(
     decl: &ast::OperationDecl,
     status_types: &HashMap<String, StatusType>,
     inline_blocks: &[InlineBlock],
+    fragments: &HashMap<String, CodeRef>,
 ) -> Result<OperationDef, RuntimeError> {
     let mut inputs: Vec<QPath> = Vec::new();
     let mut outputs: Vec<QPath> = Vec::new();
@@ -311,7 +335,7 @@ fn build_operation(
                 }
             }
             OperationField::Code(c) => {
-                code = Some(build_code_ref(c, inline_blocks));
+                code = Some(build_code_ref(c, inline_blocks, fragments));
             }
             OperationField::Spec(entries) => {
                 for e in entries {
@@ -348,7 +372,11 @@ fn build_operation(
     })
 }
 
-fn build_code_ref(c: &ast::CodeRef, inline_blocks: &[InlineBlock]) -> CodeRef {
+fn build_code_ref(
+    c: &ast::CodeRef,
+    inline_blocks: &[InlineBlock],
+    fragments: &HashMap<String, CodeRef>,
+) -> CodeRef {
     match c {
         ast::CodeRef::BackendUri { backend, uri } => CodeRef::BackendUri {
             backend: backend.clone(),
@@ -370,7 +398,10 @@ fn build_code_ref(c: &ast::CodeRef, inline_blocks: &[InlineBlock]) -> CodeRef {
                 code,
             }
         }
-        ast::CodeRef::Named(n) => CodeRef::Named(n.clone()),
+        ast::CodeRef::Named(n) => fragments.get(n).cloned().unwrap_or_else(|| {
+            warn!(fragment = %n, "named fragment not found — keeping as Named");
+            CodeRef::Named(n.clone())
+        }),
     }
 }
 
@@ -463,17 +494,17 @@ fn build_call_stmt(call: &ast::CallStatement) -> Result<ProcessStmt, RuntimeErro
                 .unwrap_or_default();
             Ok(ProcessStmt::On { cond, body })
         }
-        "delay" => {
-            let ms = match call.args.first() {
-                Some(ast::CallArg::Literal(Literal::Int(s))) => parse_duration_ms(s)?,
-                Some(ast::CallArg::Literal(Literal::Float(s))) => parse_duration_ms(s)?,
-                Some(a) => {
-                    return Err(RuntimeError::InvalidDuration(format!("{a:?}")));
-                }
-                None => 0,
-            };
-            Ok(ProcessStmt::Delay(ms))
-        }
+        "delay" => match call.args.first() {
+            Some(ast::CallArg::Literal(Literal::Int(s))) => {
+                Ok(ProcessStmt::Delay(parse_duration_ms(s)?))
+            }
+            Some(ast::CallArg::Literal(Literal::Float(s))) => {
+                Ok(ProcessStmt::Delay(parse_duration_ms(s)?))
+            }
+            Some(ast::CallArg::Id(q)) => Ok(ProcessStmt::DelayStream(q.parts.clone())),
+            Some(a) => Err(RuntimeError::InvalidDuration(format!("{a:?}"))),
+            None => Ok(ProcessStmt::Delay(0)),
+        },
         "run" => {
             let path = match call.args.first() {
                 Some(ast::CallArg::Id(q)) => q.parts.clone(),

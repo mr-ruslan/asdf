@@ -36,6 +36,8 @@ struct WsSnapshot {
     output_log: Vec<String>,
     /// Stdout lines grouped by operation name (parsed from output_log tags).
     per_op_output: HashMap<String, Vec<String>>,
+    /// Stream names currently in "hide" mode (output cached on backend).
+    hidden_streams: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -87,6 +89,7 @@ fn stream_value_json(v: &StreamValue) -> Value {
         }
         StreamValue::List(items) => Value::Array(items.iter().map(stream_value_json).collect()),
         StreamValue::Null => Value::Null,
+        StreamValue::BackendRef(uri) => serde_json::json!({"$ref": uri}),
     }
 }
 
@@ -119,44 +122,40 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
 
     let (mut sender, mut receiver) = socket.split();
 
-    let build_snapshot = || {
-        let types = instance.status.node_types();
-        let snap = instance.status.snapshot();
-        let statuses = snap
-            .into_iter()
-            .map(|(k, v)| {
-                let ty = types.get(&k).map(status_type_json).unwrap_or(Value::Null);
-                (
-                    k,
-                    StatusEntry {
-                        value: v.to_string(),
-                        ty,
-                    },
-                )
-            })
-            .collect();
+    macro_rules! send_snapshot {
+        () => {{
+            let types = instance.status.node_types();
+            let snap = instance.status.snapshot();
+            let statuses = snap
+                .into_iter()
+                .map(|(k, v)| {
+                    let ty = types.get(&k).map(status_type_json).unwrap_or(Value::Null);
+                    (k, StatusEntry { value: v.to_string(), ty })
+                })
+                .collect();
+            let streams = instance
+                .stream_snapshot()
+                .into_iter()
+                .map(|(k, v)| (k, v.as_ref().map(stream_value_json).unwrap_or(Value::Null)))
+                .collect();
+            let processes = instance.phase_snapshot();
+            let output_log = instance.output_log_snapshot(50);
+            let per_op_output = parse_per_op_output(&output_log);
+            let hidden_streams = instance.hidden_streams_snapshot().await;
+            let snap = WsSnapshot {
+                model: model_name.clone(),
+                statuses,
+                streams,
+                processes,
+                output_log,
+                per_op_output,
+                hidden_streams,
+            };
+            serde_json::to_string(&snap).unwrap_or_default()
+        }};
+    }
 
-        let streams = instance
-            .stream_snapshot()
-            .into_iter()
-            .map(|(k, v)| (k, v.as_ref().map(stream_value_json).unwrap_or(Value::Null)))
-            .collect();
-
-        let processes = instance.phase_snapshot();
-        let output_log = instance.output_log_snapshot(50);
-        let per_op_output = parse_per_op_output(&output_log);
-
-        WsSnapshot {
-            model: model_name.clone(),
-            statuses,
-            streams,
-            processes,
-            output_log,
-            per_op_output,
-        }
-    };
-
-    let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
+    let msg = send_snapshot!();
     if sender.send(Message::Text(msg.into())).await.is_err() {
         return;
     }
@@ -169,13 +168,13 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
         tokio::select! {
             new_pos = event_pos.changed() => {
                 event_pos = new_pos.latest();
-                let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
+                let msg = send_snapshot!();
                 if sender.send(Message::Text(msg.into())).await.is_err() {
                     break;
                 }
             }
             Ok(()) = stream_seq_rx.changed() => {
-                let msg = serde_json::to_string(&build_snapshot()).unwrap_or_default();
+                let msg = send_snapshot!();
                 if sender.send(Message::Text(msg.into())).await.is_err() {
                     break;
                 }
@@ -189,6 +188,9 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
                 match msg {
                     None | Some(Ok(Message::Close(_))) => break,
                     Some(Ok(Message::Pong(_))) => {} // keep-alive reply, ignore
+                    Some(Ok(Message::Text(text))) => {
+                        handle_incoming(&instance, &text).await;
+                    }
                     Some(Err(e)) => {
                         warn!(error = %e, "WS error");
                         break;
@@ -200,4 +202,24 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
     }
 
     debug!(model = %model_name, "WS client disconnected");
+}
+
+// ---------------------------------------------------------------------------
+// Incoming message handler
+// ---------------------------------------------------------------------------
+
+async fn handle_incoming(instance: &asdf_core::runtime::ModelInstance, text: &str) {
+    let Ok(msg) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    let Some(msg_type) = msg.get("type").and_then(|v| v.as_str()) else {
+        return;
+    };
+    if msg_type == "set_stream_hidden" {
+        let Some(stream) = msg.get("stream").and_then(|v| v.as_str()) else {
+            return;
+        };
+        let hidden = msg.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
+        instance.set_stream_hidden(stream, hidden).await;
+    }
 }
