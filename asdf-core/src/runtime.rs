@@ -16,7 +16,7 @@
 //! 3. After all processes and goal monitors are spawned, the interpreter is in
 //!    REPL / server mode — external code can read/write status and streams.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -69,8 +69,11 @@ pub struct ModelInstance {
     pub stream_seq: Arc<watch::Sender<u64>>,
     /// Live process phase receivers keyed by process name.
     pub process_phases: HashMap<String, watch::Receiver<ProcessPhase>>,
-    /// Stream names currently opted into backend-side value caching ("hide" mode).
-    pub hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    /// Per-operation output cache settings: op_name → set of output names to request as backend ref.
+    pub cached_outputs: Arc<tokio::sync::RwLock<HashMap<String, HashSet<String>>>>,
+    /// Local value cache: URI → fetched StreamValue. Used by distinct bindings to avoid
+    /// duplicate gRPC fetches when multiple streams share the same BackendRef.
+    pub local_value_cache: Arc<tokio::sync::Mutex<HashMap<String, StreamValue>>>,
     _process_handles: Vec<JoinHandle<()>>,
     _goal_handles: Vec<JoinHandle<()>>,
 }
@@ -136,20 +139,31 @@ impl ModelInstance {
         self.stream_seq.subscribe()
     }
 
-    /// Toggle "hide" mode for a stream: when `hidden = true`, the next operation
-    /// that produces this stream will cache it on the backend instead of downloading it.
-    pub async fn set_stream_hidden(&self, stream: &str, hidden: bool) {
-        let mut set = self.hidden_streams.write().await;
-        if hidden {
-            set.insert(stream.to_owned());
+    /// Mark or unmark a specific operation output for backend-side caching.
+    pub async fn set_output_cached(&self, operation: &str, output: &str, cached: bool) {
+        let mut map = self.cached_outputs.write().await;
+        if cached {
+            map.entry(operation.to_owned())
+                .or_default()
+                .insert(output.to_owned());
         } else {
-            set.remove(stream);
+            if let Some(outputs) = map.get_mut(operation) {
+                outputs.remove(output);
+                if outputs.is_empty() {
+                    map.remove(operation);
+                }
+            }
         }
     }
 
-    /// Return the names of all currently hidden streams.
-    pub async fn hidden_streams_snapshot(&self) -> Vec<String> {
-        self.hidden_streams.read().await.iter().cloned().collect()
+    /// Snapshot of cached output settings for WS serialisation.
+    pub async fn cached_outputs_snapshot(&self) -> HashMap<String, Vec<String>> {
+        self.cached_outputs
+            .read()
+            .await
+            .iter()
+            .map(|(op, outs)| (op.clone(), outs.iter().cloned().collect()))
+            .collect()
     }
 
     /// Copy the output log into a Vec (most recent lines, up to `limit`).
@@ -350,13 +364,12 @@ impl Interpreter {
 
         // --- Wire stream bindings ---
         let stream_seq = Arc::new(watch::channel(0u64).0);
-        spawn_binding_tasks(&def, &scope, &status, Arc::clone(&stream_seq));
+        let local_value_cache = Arc::new(tokio::sync::Mutex::new(HashMap::<String, StreamValue>::new()));
+        spawn_binding_tasks(&def, &scope, &status, Arc::clone(&stream_seq), Arc::clone(&self.executor), Arc::clone(&local_value_cache));
 
         let stopped = Arc::new(AtomicBool::new(false));
         let stop_notify = Arc::new(Notify::new());
         let output_log = Arc::new(Mutex::new(VecDeque::new()));
-
-        let hidden_streams = Arc::new(tokio::sync::RwLock::new(std::collections::HashSet::new()));
 
         let instance = Arc::new(ModelInstance {
             def: Arc::new(def),
@@ -366,7 +379,8 @@ impl Interpreter {
             stop_notify,
             output_log,
             stream_seq,
-            hidden_streams,
+            cached_outputs: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            local_value_cache,
             process_phases: HashMap::new(),
             _process_handles: Vec::new(),
             _goal_handles: Vec::new(),
@@ -420,7 +434,7 @@ impl Interpreter {
                 output_log: Arc::clone(&instance.output_log),
                 phase_tx: Arc::new(phase_tx),
                 stream_seq: Arc::clone(&instance.stream_seq),
-                hidden_streams: Arc::clone(&instance.hidden_streams),
+                cached_outputs: Arc::clone(&instance.cached_outputs),
                 model_name: model_name.to_owned(),
             };
             let handle = tokio::spawn(execute_process(proc_def, ctx));
@@ -455,7 +469,7 @@ impl Interpreter {
                 Arc::clone(&stopped),
                 Arc::clone(&stop_notify),
                 Arc::clone(&instance.stream_seq),
-                Arc::clone(&instance.hidden_streams),
+                Arc::clone(&instance.cached_outputs),
                 model_name.to_owned(),
             ));
             goal_handles.push(handle);
@@ -471,7 +485,8 @@ impl Interpreter {
             stop_notify: Arc::clone(&stop_notify),
             output_log: Arc::clone(&instance.output_log),
             stream_seq: Arc::clone(&instance.stream_seq),
-            hidden_streams: Arc::clone(&instance.hidden_streams),
+            cached_outputs: Arc::clone(&instance.cached_outputs),
+            local_value_cache: Arc::clone(&instance.local_value_cache),
             process_phases,
             _process_handles: process_handles,
             _goal_handles: goal_handles,
@@ -530,6 +545,8 @@ fn spawn_binding_tasks(
     scope: &Arc<Scope>,
     status: &Arc<StatusState>,
     stream_seq: Arc<watch::Sender<u64>>,
+    executor: Arc<dyn ExecutorInterface>,
+    local_value_cache: Arc<tokio::sync::Mutex<HashMap<String, StreamValue>>>,
 ) {
     for (lhs_path, rhs_path) in &def.bindings {
         let Some(lhs_stream) = scope.resolve_stream(lhs_path) else {
@@ -563,6 +580,8 @@ fn spawn_binding_tasks(
             Arc::clone(status),
             dst_name,
             Arc::clone(&stream_seq),
+            Arc::clone(&executor),
+            Arc::clone(&local_value_cache),
         ));
     }
 }
@@ -580,26 +599,54 @@ async fn propagate_stream(src: StreamRef, dst: StreamRef, stream_seq: Arc<watch:
 /// Propagate `src → dst` only when the value changes (distinct semantics).
 /// Sets `<dst_name>.ready = true` in status to fire the ChangeEvent so
 /// `on(...)` conditions in processes wake on each genuinely new value.
+///
+/// When `src` holds a `BackendRef`, the real value is fetched from the executor
+/// before comparison — otherwise distinct would treat every cache handle as a
+/// new value and fire spuriously.  If the fetch fails the cycle is skipped.
 async fn propagate_stream_distinct(
     src: StreamRef,
     dst: StreamRef,
     status: Arc<StatusState>,
     dst_name: String,
     stream_seq: Arc<watch::Sender<u64>>,
+    executor: Arc<dyn ExecutorInterface>,
+    local_cache: Arc<tokio::sync::Mutex<HashMap<String, StreamValue>>>,
 ) {
     let ready_key = format!("{dst_name}.ready");
     let null_key = format!("{dst_name}.null");
     let mut prev: Option<StreamValue> = None;
     loop {
-        if let Some(val) = src.get()
-            && Some(&val) != prev.as_ref()
-        {
-            dst.set(val.clone());
-            prev = Some(val);
-            stream_seq.send_modify(|v| *v = v.wrapping_add(1));
-            // Fire status ChangeEvent so `on(...)` conditions re-check.
-            let _ = status.set(&ready_key, crate::status::StatusValue::Bool(true));
-            let _ = status.set(&null_key, crate::status::StatusValue::Bool(false));
+        if let Some(raw) = src.get() {
+            // Resolve BackendRef to a real value for meaningful comparison.
+            let val = if let StreamValue::BackendRef(ref uri) = raw {
+                // Check local cache first to avoid duplicate gRPC fetches.
+                let cached = local_cache.lock().await.get(uri).cloned();
+                if let Some(v) = cached {
+                    v
+                } else {
+                    match executor.fetch_value(uri).await {
+                        Some(real) => {
+                            local_cache.lock().await.insert(uri.clone(), real.clone());
+                            real
+                        }
+                        None => {
+                            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    }
+                }
+            } else {
+                raw
+            };
+
+            if Some(&val) != prev.as_ref() {
+                dst.set(val.clone());
+                prev = Some(val);
+                stream_seq.send_modify(|v| *v = v.wrapping_add(1));
+                // Fire status ChangeEvent so `on(...)` conditions re-check.
+                let _ = status.set(&ready_key, crate::status::StatusValue::Bool(true));
+                let _ = status.set(&null_key, crate::status::StatusValue::Bool(false));
+            }
         }
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
     }
@@ -621,7 +668,7 @@ async fn run_goal_monitor(
     stopped: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
     stream_seq: Arc<watch::Sender<u64>>,
-    hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    cached_outputs: Arc<tokio::sync::RwLock<HashMap<String, HashSet<String>>>>,
     model_name: String,
 ) {
     info!(goal = %goal.name, "goal monitor active");
@@ -663,7 +710,7 @@ async fn run_goal_monitor(
                             output_log: Arc::clone(&output_log),
                             phase_tx: Arc::new(phase_tx),
                             stream_seq: Arc::clone(&stream_seq),
-                            hidden_streams: Arc::clone(&hidden_streams),
+                            cached_outputs: Arc::clone(&cached_outputs),
                             model_name: model_name.clone(),
                         };
 

@@ -145,8 +145,10 @@ class _ExecutorServicer(rpc.ExecutorServicer):
     ) -> pb.GetValueResponse:
         val = self._named_cache.get(request.uri)
         if val is None:
+            logger.warning("fetch    uri=%s (ref%s) → not found", request.uri, self._ref_num(request.uri))
             context.abort(grpc.StatusCode.NOT_FOUND, f"value not found: {request.uri!r}")
             return pb.GetValueResponse()
+        logger.info("fetch    uri=%s (ref%s)", request.uri, self._ref_num(request.uri))
         return pb.GetValueResponse(value=to_proto(val))
 
     # ------------------------------------------------------------------
@@ -176,7 +178,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         code, label = self._resolve_code(request, context)
         if code is None and label is None:
             return pb.ExecutionResult()  # context already aborted
-        logger.info("execute  code_id=%s inputs=%s", label, list(request.inputs.keys()))
+        logger.info("execute  code_id=%s inputs %s", label, self._fmt_inputs(request))
 
         kwargs = self._resolve_inputs(request, context)
         if kwargs is None:
@@ -203,7 +205,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             return pb.ExecutionResult(success=False, error=str(exc), stdout="")
 
         outputs, cache_ids, cached_uris = self._convert_selective(result, request)
-        logger.info("execute  code_id=%s → ok outputs=%s", label, list(outputs.keys()))
+        logger.info("return   code_id=%s %s", label, self._fmt_outputs(outputs, cached_uris, stdout))
         return pb.ExecutionResult(
             success=True,
             outputs=outputs,
@@ -222,7 +224,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         code, label = self._resolve_code(request, context)
         if code is None and label is None:
             return
-        logger.info("stream_execute  code_id=%s inputs=%s", label, list(request.inputs.keys()))
+        logger.info("execute  code_id=%s inputs %s", label, self._fmt_inputs(request))
 
         kwargs = self._resolve_inputs(request, context)
         if kwargs is None:
@@ -239,7 +241,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             if code is not None:
                 result, stdout = exec_inline(code, kwargs)
                 outputs, cache_ids, cached_uris = self._convert_selective(result, request)
-                logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
+                logger.info("return   code_id=%s %s", label, self._fmt_outputs(outputs, cached_uris, stdout))
                 yield pb.ExecutionOutput(
                     outputs=outputs, is_final=True, cache_ids=cache_ids,
                     cached_uris=cached_uris, stdout=stdout,
@@ -255,16 +257,13 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                         yielded = next(gen)
                         # Intermediate yields: LRU-cache only, no named caching
                         outputs, cache_ids, _ = self._convert_selective(yielded, None)
-                        logger.debug("stream_execute  code_id=%s → yield #%d", label, n)
+                        logger.info("yield    code_id=%s %s", label, self._fmt_outputs(outputs, {}))
                         n += 1
                         yield pb.ExecutionOutput(outputs=outputs, is_final=False, stdout="")
                 except StopIteration as stop:
                     return_value = stop.value
                 final_outputs, final_cache_ids, cached_uris = self._convert_selective(return_value, request)
-                logger.info(
-                    "stream_execute  code_id=%s → final (%d yields) outputs=%s",
-                    label, n, list(final_outputs.keys()),
-                )
+                logger.info("return   code_id=%s %s", label, self._fmt_outputs(final_outputs, cached_uris))
                 yield pb.ExecutionOutput(
                     outputs=final_outputs, is_final=True,
                     cache_ids=final_cache_ids, cached_uris=cached_uris, stdout="",
@@ -272,7 +271,7 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             else:
                 result = func(**kwargs)
                 outputs, cache_ids, cached_uris = self._convert_selective(result, request)
-                logger.info("stream_execute  code_id=%s → final outputs=%s", label, list(outputs.keys()))
+                logger.info("return   code_id=%s %s", label, self._fmt_outputs(outputs, cached_uris))
                 yield pb.ExecutionOutput(
                     outputs=outputs, is_final=True, cache_ids=cache_ids,
                     cached_uris=cached_uris, stdout="",
@@ -343,6 +342,46 @@ class _ExecutorServicer(rpc.ExecutorServicer):
             else:
                 kwargs[name] = to_python(proto_val)
         return kwargs
+
+    # ------------------------------------------------------------------
+    # Logging helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _ref_num(uri: str) -> str:
+        """Extract N from the trailing '/resN' segment of a URI."""
+        last = uri.rsplit("/", 1)[-1]
+        return last[3:] if last.startswith("res") else "?"
+
+    @staticmethod
+    def _fmt_inputs(request: pb.ExecutionRequest) -> str:
+        """Format inputs as ['name'(val), 'name'(ref), ...]."""
+        parts = [
+            f"'{n}'({'ref' if v.WhichOneof('kind') == 'cache_ref' else 'val'})"
+            for n, v in request.inputs.items()
+        ]
+        return "[" + ", ".join(parts) + "]"
+
+    def _fmt_outputs(
+        self,
+        outputs: dict[str, pb.Value],
+        cached_uris: dict[str, str],
+        stdout: str = "",
+    ) -> str:
+        """Format outputs as name(val)/name(refN); result(null) when empty; stdout flag appended if non-empty."""
+        if outputs:
+            parts = []
+            for n in outputs:
+                if n in cached_uris:
+                    parts.append(f"{n}(ref{self._ref_num(cached_uris[n])})")
+                else:
+                    parts.append(f"{n}(val)")
+        else:
+            parts = ["result(null)"]
+        result = ", ".join(parts)
+        if stdout:
+            result += ", stdout"
+        return result
 
     def _extract_session_model_op(self, uri: str) -> tuple[str, str, str]:
         """Parse session_id, model, operation from a FRAGMENT URI.

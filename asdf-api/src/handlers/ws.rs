@@ -36,8 +36,8 @@ struct WsSnapshot {
     output_log: Vec<String>,
     /// Stdout lines grouped by operation name (parsed from output_log tags).
     per_op_output: HashMap<String, Vec<String>>,
-    /// Stream names currently in "hide" mode (output cached on backend).
-    hidden_streams: Vec<String>,
+    /// Per-operation output cache settings: op_name → list of cached output names.
+    cached_outputs: HashMap<String, Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -141,7 +141,7 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
             let processes = instance.phase_snapshot();
             let output_log = instance.output_log_snapshot(50);
             let per_op_output = parse_per_op_output(&output_log);
-            let hidden_streams = instance.hidden_streams_snapshot().await;
+            let cached_outputs = instance.cached_outputs_snapshot().await;
             let snap = WsSnapshot {
                 model: model_name.clone(),
                 statuses,
@@ -149,7 +149,7 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
                 processes,
                 output_log,
                 per_op_output,
-                hidden_streams,
+                cached_outputs,
             };
             serde_json::to_string(&snap).unwrap_or_default()
         }};
@@ -208,18 +208,25 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
 // Incoming message handler
 // ---------------------------------------------------------------------------
 
-async fn handle_incoming(instance: &asdf_core::runtime::ModelInstance, text: &str) {
+async fn handle_incoming(
+    instance: &asdf_core::runtime::ModelInstance,
+    text: &str,
+) {
     let Ok(msg) = serde_json::from_str::<serde_json::Value>(text) else {
         return;
     };
     let Some(msg_type) = msg.get("type").and_then(|v| v.as_str()) else {
         return;
     };
-    if msg_type == "set_stream_hidden" {
-        let Some(stream) = msg.get("stream").and_then(|v| v.as_str()) else {
+    if msg_type == "set_output_cached" {
+        let Some(operation) = msg.get("operation").and_then(|v| v.as_str()) else {
             return;
         };
-        let hidden = msg.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false);
-        instance.set_stream_hidden(stream, hidden).await;
+        let Some(output) = msg.get("output").and_then(|v| v.as_str()) else {
+            return;
+        };
+        let cached = msg.get("cached").and_then(|v| v.as_bool()).unwrap_or(false);
+        instance.set_output_cached(operation, output, cached).await;
+        instance.stream_seq.send_modify(|v| *v = v.wrapping_add(1));
     }
 }

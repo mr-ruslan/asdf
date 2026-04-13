@@ -155,9 +155,11 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .stream-null  { background: transparent; color: var(--border); border: 1px solid var(--border); }
 .val-edit { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0; transition: opacity .15s; }
 .val-item:hover .val-edit { opacity: 1; }
-.val-hide { background: none; border: none; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 3px; font-size: 10px; opacity: 0.4; transition: opacity .15s, color .15s; }
-.val-item:hover .val-hide { opacity: 1; }
-.val-hide.active { opacity: 1; color: var(--accent); }
+.cache-toggle { background: none; border: 1px solid var(--border); color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-family: var(--mono); transition: all .15s; }
+.cache-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.cache-toggle.active { border-color: var(--accent); color: var(--accent); background: rgba(88,166,255,.12); }
+.op-detail-title { font-size: 11px; font-weight: 600; color: var(--text); padding: 4px 0 2px; }
+.op-detail-sub { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; padding: 6px 0 2px; }
 .ref-badge { font-family: var(--mono); font-size: 9px; font-weight: 700; background: #1a1a2e; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; cursor: default; }
 .val-edit:hover { color: var(--accent); background: var(--panel2); }
 .val-input { background: var(--panel2); border: 1px solid var(--accent); border-radius: 3px; color: var(--text); font-family: var(--mono); font-size: 11px; padding: 2px 5px; width: 80px; }
@@ -267,6 +269,8 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   <div class="right-divider"></div>
   <div class="section-label">Streams</div>
   <div class="val-list" id="stream-list"><div class="fp-empty">—</div></div>
+  <div class="right-divider"></div>
+  <div class="val-list" id="op-detail"></div>
 </aside>
 
 </div><!-- #app -->
@@ -366,6 +370,7 @@ const S = {
   cy: null,
   wsRetry: 0,
   selectedOpOutput: null, // null = show all; string = show only that op's stdout
+  selectedOp: null,       // null = no op selected; string = selected op name for detail panel
   streamStatusExpanded: new Set(), // stream names whose status cluster is expanded
   detachedStatuses: new Set(),     // full status names (e.g. "temperature.ready") that are free-floating
   detachedPositions: new Map(),    // statusName → {x,y} persisted across renderGraph calls
@@ -449,9 +454,28 @@ function sendWs(obj) {
   }
 }
 
-function toggleStreamHidden(name) {
-  const hidden = (S.liveState?.hidden_streams ?? []).includes(name);
-  sendWs({ type: 'set_stream_hidden', stream: name, hidden: !hidden });
+function toggleOutputCache(opName, outputName) {
+  const cached = ((S.liveState?.cached_outputs ?? {})[opName] ?? []).includes(outputName);
+  sendWs({ type: 'set_output_cached', operation: opName, output: outputName, cached: !cached });
+}
+
+function renderOpDetail(def, live) {
+  const el = document.getElementById('op-detail');
+  if (!el) return;
+  if (!S.selectedOp || !def) { el.innerHTML = ''; return; }
+  const op = def.operations.find(o => o.name === S.selectedOp);
+  if (!op) { el.innerHTML = ''; return; }
+  const cachedOuts = (live?.cached_outputs ?? {})[op.name] ?? [];
+  const streamOuts = op.outputs ?? [];
+  if (streamOuts.length === 0) { el.innerHTML = `<div class="op-detail-title">${op.name}</div><div class="fp-empty">no stream outputs</div>`; return; }
+  const rows = streamOuts.map(out => {
+    const isCached = cachedOuts.includes(out);
+    return `<div class="val-item">
+      <span class="val-key">${out}</span>
+      <button class="cache-toggle${isCached ? ' active' : ''}" title="${isCached ? 'Uncache output' : 'Cache output on backend'}" onclick="toggleOutputCache('${op.name}', '${out}')">${isCached ? 'cached' : 'cache'}</button>
+    </div>`;
+  }).join('');
+  el.innerHTML = `<div class="op-detail-title">${op.name}</div><div class="op-detail-sub">Stream Outputs</div>${rows}`;
 }
 
 function setWsDot(connected) {
@@ -501,6 +525,7 @@ function renderRightPanel() {
   const live = S.liveState;
   renderStatusList(def, live);
   renderStreamList(def, live);
+  renderOpDetail(def, live);
 }
 
 function valClass(val) {
@@ -545,7 +570,6 @@ function renderStreamValue(rawVal) {
 function renderStreamList(def, live) {
   const el = document.getElementById('stream-list');
   if (!def || !def.streams.length) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
-  const hiddenSet = new Set(live?.hidden_streams ?? []);
   el.innerHTML = def.streams.map(s => {
     const rawVal = live?.streams?.[s.name];
     const { html: valHtml, cls } = renderStreamValue(rawVal);
@@ -554,13 +578,10 @@ function renderStreamList(def, live) {
     const badge = ready
       ? `<span id="sbadge-${s.name}" class="stream-badge stream-ready">ready</span>`
       : `<span id="sbadge-${s.name}" class="stream-badge stream-null">null</span>`;
-    const isHidden = hiddenSet.has(s.name);
-    const hideBtn = `<button id="seye-${s.name}" class="val-hide${isHidden ? ' active' : ''}" title="${isHidden ? 'Unhide stream' : 'Hide stream (cache on backend)'}" onclick="toggleStreamHidden('${s.name}')">👁</button>`;
     return `<div class="val-item">
       <span class="val-key">${s.name}</span>
       ${badge}
       <span class="val-value ${cls}" id="stv-${s.name}">${valHtml}</span>
-      ${hideBtn}
       <button class="val-edit" title="Set value" onclick="editStream('${s.name}', ${JSON.stringify(rawVal ?? null)})">✎</button>
     </div>`;
   }).join('');
@@ -580,8 +601,7 @@ function updateLiveUI() {
     el.textContent = val;
     el.className = `val-value ${valClass(val)}`;
   }
-  // Update stream values, ready badges, and eye buttons in right panel
-  const hiddenSet = new Set(live.hidden_streams ?? []);
+  // Update stream values and ready badges in right panel
   for (const s of (def.streams || [])) {
     const el = document.getElementById(`stv-${s.name}`);
     if (el) {
@@ -596,13 +616,8 @@ function updateLiveUI() {
       badge.textContent = ready ? 'ready' : 'null';
       badge.className = `stream-badge ${ready ? 'stream-ready' : 'stream-null'}`;
     }
-    const eyeBtn = document.getElementById(`seye-${s.name}`);
-    if (eyeBtn) {
-      const isHidden = hiddenSet.has(s.name);
-      eyeBtn.classList.toggle('active', isHidden);
-      eyeBtn.title = isHidden ? 'Unhide stream' : 'Hide stream (cache on backend)';
-    }
   }
+  renderOpDetail(def, live);
   // Update graph node labels
   if (S.cy) {
     for (const s of (def.statuses || [])) {
@@ -632,7 +647,8 @@ function updateLiveUI() {
       const node = S.cy.$(`#stream_${cssId(s.name)}`);
       if (node.length) {
         const raw = live.streams?.[s.name];
-        const v = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
+        const v = raw === null || raw === undefined ? '—'
+          : (typeof raw === 'object' && raw.$ref ? '<ref>' : JSON.stringify(raw));
         node.data('label', `${s.name}\n${v}`);
         node.data('liveValue', v);
       }
@@ -864,7 +880,8 @@ function buildElements(def, live, mode) {
     // ── Stream nodes ──────────────────────────────────────────────────────
     for (const s of def.streams) {
       const raw = live?.streams?.[s.name];
-      const v = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
+      const v = raw === null || raw === undefined ? '—'
+        : (typeof raw === 'object' && raw.$ref ? '<ref>' : JSON.stringify(raw));
       nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) } });
       // Toggle circle — hidden via inline style until repositionListItems shows it
       nodes.push({ data: { id: `stoggle_${cssId(s.name)}`, kind: 'stream_toggle', name: s.name }, style: { display: 'none' } });
@@ -1074,6 +1091,18 @@ function renderGraph() {
   S.cy.on('tap', 'node[kind="output_row"]', e => {
     const opName = e.target.data('opName');
     if (opName) showOpOutput(opName);
+  });
+  // Tap op node → show op detail panel with cache toggles
+  S.cy.on('tap', 'node[kind="op"]', (e) => {
+    S.selectedOp = e.target.data('name');
+    renderOpDetail(S.modelDef, S.liveState);
+  });
+  // Tap background → deselect op
+  S.cy.on('tap', (e) => {
+    if (e.target === S.cy) {
+      S.selectedOp = null;
+      renderOpDetail(S.modelDef, S.liveState);
+    }
   });
   // Detach a status row by dragging outside the status panel
   S.cy.on('dragfree', 'node[kind="status_row"]', e => {

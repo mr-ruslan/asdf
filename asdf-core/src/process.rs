@@ -7,7 +7,7 @@
 //! specific language backend. `asdf-executor` implements it; `MockExecutor`
 //! provides a test stand-in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -237,10 +237,8 @@ pub struct ProcessContext {
     /// Incremented on every stream write — lets the WS push updates without
     /// conflating stream-change notifications with status-change events.
     pub stream_seq: Arc<watch::Sender<u64>>,
-    /// Stream names opted into backend-side caching ("hide" mode).
-    /// When a stream name appears here, its next operation output will be stored
-    /// on the backend and replaced with a `StreamValue::BackendRef` URI.
-    pub hidden_streams: Arc<tokio::sync::RwLock<std::collections::HashSet<String>>>,
+    /// Per-operation output cache settings: op_name → set of output names to request as backend ref.
+    pub cached_outputs: Arc<tokio::sync::RwLock<HashMap<String, HashSet<String>>>>,
     /// Name of the model that owns this process — used to build deterministic
     /// code fragment IDs (`{session_id}/{model_name}/{operation_name}`).
     pub model_name: String,
@@ -466,15 +464,22 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
     let model_name = ctx.model_name.clone();
     let operation_name = op.name.join(".");
 
-    // Build cache_outputs: output stream names currently opted into hide mode.
-    let hidden = ctx.hidden_streams.read().await;
-    let cache_outputs: Vec<String> = op
+    // Build cache_outputs: outputs of this operation marked for backend caching.
+    let op_name_str = operation_name.as_str();
+    let cached = ctx.cached_outputs.read().await;
+    let declared_cached: Vec<String> = op
         .outputs
         .iter()
         .filter_map(|p| p.last().cloned())
-        .filter(|name| hidden.contains(name))
+        .filter(|name| cached.get(op_name_str).is_some_and(|s| s.contains(name.as_str())))
         .collect();
-    drop(hidden);
+    drop(cached);
+    // Python returns "result" for single plain return — map declared name to backend key.
+    let cache_outputs: Vec<String> = if op.outputs.len() == 1 && !declared_cached.is_empty() {
+        vec!["result".to_string()]
+    } else {
+        declared_cached
+    };
 
     let outcome = ctx
         .executor
