@@ -353,13 +353,19 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         last = uri.rsplit("/", 1)[-1]
         return last[3:] if last.startswith("res") else "?"
 
-    @staticmethod
-    def _fmt_inputs(request: pb.ExecutionRequest) -> str:
-        """Format inputs as ['name'(val), 'name'(ref), ...]."""
-        parts = [
-            f"'{n}'({'ref' if v.WhichOneof('kind') == 'cache_ref' else 'val'})"
-            for n, v in request.inputs.items()
-        ]
+    def _fmt_inputs(self, request: pb.ExecutionRequest) -> str:
+        """Format inputs as ['name'(val), 'name'(refN), ...].
+
+        LRU cache refs (UUID, no '/') are transparent optimisations — shown as
+        '(val)'.  Named cache refs (full URI with '/') are explicitly hidden
+        outputs — shown as '(refN)'.
+        """
+        parts = []
+        for n, v in request.inputs.items():
+            if v.WhichOneof("kind") == "cache_ref" and "/" in v.cache_ref:
+                parts.append(f"'{n}'(ref{self._ref_num(v.cache_ref)})")
+            else:
+                parts.append(f"'{n}'(val)")
         return "[" + ", ".join(parts) + "]"
 
     def _fmt_outputs(

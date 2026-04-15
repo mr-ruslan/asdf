@@ -3,7 +3,7 @@
 # Two copy paths: direct and chain via tmp server (two planning steps).
 
 fragment copy_to_server = sh @ {:
-    (SRC DEST_IP DEST_PATH)
+    (SRC, DEST_IP, DEST_PATH)
     scp "$SRC" "root@$DEST_IP:$DEST_PATH"
 :}
 
@@ -36,8 +36,8 @@ model file_backup {
 
     # --- Statuses ---
 
-    status local_copy: Bool = 0     # local backup matches current local_data
     status local_fresh: Bool = 0    # local backup not older than 5 min
+    status tmp_actual: Bool = 0    # remote tmp copy matches local
     status dest_actual: Bool = 0    # remote copy matches local
     status dest_host_up: Bool = 0
     status tmp_host_up: Bool = 0
@@ -48,6 +48,7 @@ model file_backup {
     operation generate_data {
         out: [local_data]
         code: python @ {:
+            ()
             import random, string
             return "".join(random.choices(string.ascii_lowercase, k=32))
         :}
@@ -57,21 +58,10 @@ model file_backup {
 
     operation write_local_backup {
         in: [local_data, local_path]
-        effect: {local_copy -> 1, local_fresh -> 1}
+        effect: {local_fresh -> 1}
         code: sh @ {:
             (DATA FILE)
             echo "$DATA" > "$FILE"
-        :}
-    }
-
-    # Smart goal backing: check if local backup is fresh (< 5 min old)
-    operation check_local_age {
-        in: [local_path]
-        effect: {local_fresh -> ?}
-        code: sh @ {:
-            (LOCAL_PATH)
-            age=$(( $(date +%s) - $(stat -c %Y "$LOCAL_PATH") ))
-            [ $age -lt 300 ] && echo fresh || echo stale
         :}
     }
 
@@ -98,6 +88,9 @@ model file_backup {
             (LOCAL_PATH)
             md5sum "$LOCAL_PATH" | awk '{print $1}'
         :}
+        spec: {
+            cost: 1
+        }
     }
 
     operation read_dest_checksum {
@@ -105,9 +98,12 @@ model file_backup {
         when: dest_host_up == 1
         out: [dest_checksum]
         code: sh @ {:
-            (DEST_IP DEST_PATH)
+            (DEST_IP, DEST_PATH)
             ssh "root@$DEST_IP" "md5sum '$DEST_PATH' | awk '{print \$1}'"
         :}
+        spec: {
+            cost: 2
+        }
     }
 
     # --- Checksum comparison (optional, minimal cost) ---
@@ -123,7 +119,7 @@ model file_backup {
             return bool(local_checksum and local_checksum == dest_checksum)
         :}
         spec: {
-            cost: 2
+            cost: 1
         }
     }
 
@@ -136,7 +132,7 @@ model file_backup {
         effect: {dest_actual -> 1}
         code: copy_to_server
         spec: {
-            cost: 10
+            cost: 100
         }
     }
 
@@ -145,12 +141,9 @@ model file_backup {
         in: [local_path, tmp_ip, tmp_path]
         when: tmp_host_up == 1
         effect: {tmp_exist -> 1}
-        code: sh @ {:
-            (LOCAL_PATH TMP_IP TMP_PATH)
-            scp "$LOCAL_PATH" "root@$TMP_IP:$TMP_PATH"
-        :}
+        code: copy_to_server
         spec: {
-            cost: 10
+            cost: 100
         }
     }
 
@@ -161,29 +154,28 @@ model file_backup {
         when: dest_host_up == 1 and tmp_exist == 1
         effect: {dest_actual -> 1}
         code: sh @ {:
-            (TMP_IP TMP_PATH DEST_IP DEST_PATH)
+            (TMP_IP, TMP_PATH, DEST_IP, DEST_PATH)
             ssh "root@$TMP_IP" "scp '$TMP_PATH' 'root@$DEST_IP:$DEST_PATH'"
         :}
         spec: {
-            cost: 10
+            cost: 100
         }
     }
 
     # --- Processes ---
 
     # Periodically generate new local data
-    process data_updater {
+    process data_updater_mock {
         loop {
             run(generate_data)
             delay(data_interval)
         }
     }
 
-    # Invalidate local_copy and dest_actual when new data arrives;
-    # planner then satisfies local_copy_actual and remote_copy_actual automatically
+    # Invalidate local_fresh and dest_actual when new data arrives;
     process data_watcher {
-        on(local_data.ready == 1) {
-            set(local_copy, 0)
+        on(local_fresh == 1) {
+            set(tmp_actual, 0)
             set(dest_actual, 0)
         }
     }
@@ -218,7 +210,7 @@ model file_backup {
 
     # Local backup must be current copy of local_data
     goal local_copy_actual {
-        local_copy == 1
+        local_fresh == 1
     }
 
     # Local backup must not be older than 5 minutes
@@ -232,7 +224,7 @@ model file_backup {
     }
 
     task main {
-        run data_updater, data_watcher
+        run data_updater_mock, data_watcher
         run freshness_checker, host_checkers, checksum_monitor
         want local_copy_actual, local_file_fresh, remote_copy_actual
     }
