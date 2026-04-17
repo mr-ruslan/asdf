@@ -55,7 +55,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   font-size: 10px; font-weight: 600; letter-spacing: 1px;
   text-transform: uppercase; color: var(--muted);
 }
-#model-list { flex: 1; overflow-y: auto; }
+#model-list { flex: 0 0 auto; max-height: 160px; overflow-y: auto; }
 .model-item {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 16px; cursor: pointer;
@@ -192,6 +192,172 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 /* Stream detail */
 .detail-expr { font-family: var(--mono); font-size: 10px; color: var(--accent); word-break: break-all; }
 .fp-body .tt-key { font-family: var(--mono); font-size: 10px; color: var(--accent); min-width: 40px; }
+
+/* ── Object browser (sidebar) ── */
+.ob-section { border-bottom: 1px solid var(--border); }
+.ob-header {
+  display: flex; align-items: center; gap: 4px;
+  padding: 5px 12px 5px 16px; cursor: pointer; user-select: none;
+  font-size: 10px; font-weight: 700; letter-spacing: .8px;
+  text-transform: uppercase; color: var(--muted);
+}
+.ob-header:hover { background: var(--hover); }
+.ob-toggle { font-size: 9px; }
+.ob-count { font-size: 10px; color: var(--muted); margin-left: auto; font-weight: 400; }
+.ob-list { display: none; }
+.ob-list.open { display: block; }
+.ob-item {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 16px 4px 26px; cursor: pointer;
+  font-size: 11px; font-family: var(--mono); color: var(--text);
+  border-left: 3px solid transparent;
+}
+.ob-item:hover { background: var(--hover); }
+.ob-item.active { color: var(--accent); background: var(--hover); border-left-color: var(--accent); }
+.ob-add { background: none; border: 1px solid var(--border); color: var(--accent); border-radius: 4px; padding: 0 5px; font-size: 11px; cursor: pointer; line-height: 16px; margin-left: 4px; }
+.ob-add:hover { background: var(--hover); }
+
+/* ── Mode checkboxes ── */
+#mode-toggle { display: flex; flex-direction: column; gap: 5px; }
+.mode-cb-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 4px; cursor: pointer; }
+.mode-cb-row:hover { background: var(--hover); }
+.mode-cb-row input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+.mode-cb-row span { font-size: 11px; font-weight: 600; color: var(--muted); }
+
+/* ── Object editor (sidebar) ── */
+#obj-editor { flex: 1; overflow-y: auto; border-top: 1px solid var(--border); }
+.oe-section { border-bottom: 1px solid var(--border); }
+.oe-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 16px; cursor: pointer; user-select: none;
+  font-size: 10px; font-weight: 700; letter-spacing: .8px;
+  text-transform: uppercase; color: var(--muted);
+}
+.oe-header:hover { background: var(--hover); }
+.oe-toggle { font-size: 9px; margin-right: 4px; color: var(--muted); }
+.oe-add { background: none; border: 1px solid var(--border); color: var(--accent); border-radius: 4px; padding: 0 5px; font-size: 11px; cursor: pointer; line-height: 16px; }
+.oe-add:hover { background: var(--hover); }
+.oe-list { display: none; }
+.oe-list.open { display: block; }
+.oe-item { font-size: 11px; }
+.oe-row {
+  display: flex; align-items: center; gap: 4px;
+  padding: 5px 14px 5px 20px;
+  cursor: pointer; border-top: 1px solid transparent;
+}
+.oe-row:hover { background: var(--hover); }
+.oe-row.oe-selected { background: var(--hover); border-left: 2px solid var(--accent); padding-left: 18px; }
+.oe-item-name { flex: 1; font-family: var(--mono); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oe-item-sub { color: var(--muted); font-size: 10px; }
+.oe-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 10px; padding: 1px 3px; opacity: 0; }
+.oe-row:hover .oe-del { opacity: 1; }
+.oe-del:hover { color: var(--red); }
+.oe-form {
+  padding: 8px 14px 12px 20px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  display: none;
+}
+.oe-form.open { display: block; }
+.oe-field { margin-bottom: 8px; }
+.oe-label { font-size: 10px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 3px; }
+.oe-input { width: 100%; background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 4px 7px; font-size: 11px; font-family: var(--mono); }
+.oe-input:focus { outline: none; border-color: var(--accent); }
+.oe-textarea { width: 100%; background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 4px 7px; font-size: 10px; font-family: var(--mono); min-height: 60px; resize: vertical; }
+.oe-select { width: 100%; background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 4px 7px; font-size: 11px; font-family: var(--font); cursor: pointer; }
+.oe-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.oe-chip { display: flex; align-items: center; gap: 3px; background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 1px 6px; font-size: 10px; font-family: var(--mono); }
+.oe-chip-del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 10px; padding: 0; }
+.oe-chip-del:hover { color: var(--red); }
+.oe-chip-add { display: flex; gap: 3px; align-items: center; }
+.oe-chip-input { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 2px 5px; font-size: 10px; font-family: var(--mono); width: 80px; }
+.oe-save { background: var(--accent-d); border: 1px solid var(--accent); color: #fff; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; margin-top: 4px; }
+.oe-save:hover { background: var(--accent); }
+.oe-new-form { padding: 8px 14px 12px 20px; background: var(--bg); border-top: 1px solid var(--border); display: none; }
+.oe-new-form.open { display: block; }
+
+/* ── Connection tool (bottom-left of canvas) ── */
+#conn-tool {
+  position: absolute; left: 16px; bottom: 16px;
+  display: none;
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 4px; gap: 3px;
+  flex-direction: column;
+  z-index: 10; box-shadow: 0 4px 12px rgba(0,0,0,.4);
+}
+.ct-btn {
+  width: 28px; height: 28px; border-radius: 4px; border: 1px solid transparent;
+  background: none; color: var(--muted); font-size: 14px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: all .15s;
+}
+.ct-btn:hover { background: var(--hover); color: var(--text); }
+.ct-btn.active { background: var(--accent-d); border-color: var(--accent); color: #fff; }
+
+/* ── Save menu ── */
+#file-menu { display: flex; gap: 4px; }
+.btn-save { padding: 5px 10px; border-radius: var(--r); border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-size: 12px; font-weight: 500; cursor: pointer; transition: all .15s; }
+.btn-save:hover { border-color: var(--green); color: var(--green); }
+
+/* ── Modals ── */
+.modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,.6);
+  display: flex; align-items: center; justify-content: center; z-index: 1000;
+}
+.modal-box {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 20px 24px; min-width: 320px;
+  box-shadow: 0 8px 32px rgba(0,0,0,.6);
+}
+.modal-box h3 { font-size: 14px; font-weight: 600; margin-bottom: 12px; }
+.modal-box p { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.modal-path { color: var(--accent); font-family: var(--mono); font-size: 11px; word-break: break-all; }
+/* ── Toast ── */
+.save-toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+  background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  padding: 8px 16px; border-radius: var(--r); font-size: 12px; z-index: 2000;
+  opacity: 0; transition: all .25s; pointer-events: none;
+}
+.save-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+/* ── Highlight for connection drawing ── */
+.conn-highlight { border-color: #f0c040 !important; background-color: rgba(240,192,64,.15) !important; }
+
+/* ── Canvas editor floating panel (draggable) ── */
+#canvas-editor {
+  position: absolute; left: 16px; top: 16px;
+  width: 260px; max-height: calc(100% - 32px);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--r); box-shadow: 0 4px 16px rgba(0,0,0,.5);
+  z-index: 10; display: none; flex-direction: column;
+  overflow: hidden; resize: both; min-width: 200px; min-height: 80px;
+}
+#canvas-editor.open { display: flex; }
+#canvas-editor-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; border-bottom: 1px solid var(--border);
+  font-size: 11px; font-weight: 700; letter-spacing: .8px;
+  text-transform: uppercase; color: var(--muted);
+  flex-shrink: 0; cursor: move; user-select: none;
+}
+#canvas-editor-body { overflow-y: auto; flex: 1; }
+/* ── Connection hint ── */
+#conn-hint {
+  position: absolute; bottom: 60px; left: 50%; transform: translateX(-50%);
+  background: rgba(240,192,64,.15); border: 1px solid #f0c040;
+  color: #f0c040; padding: 4px 12px; border-radius: 20px;
+  font-size: 11px; pointer-events: none; z-index: 20;
+  display: none;
+}
+#conn-hint:not(:empty) { display: block; }
+#btn-toggle-editor {
+  padding: 5px 10px; border-radius: var(--r);
+  border: 1px solid var(--border); background: var(--panel2);
+  color: var(--text); font-size: 12px; font-weight: 500;
+  cursor: pointer; display: none; transition: all .15s;
+}
+#btn-toggle-editor:hover { border-color: var(--accent); color: var(--accent); }
+#btn-toggle-editor.active { border-color: var(--accent); color: var(--accent); background: rgba(88,166,255,.1); }
 </style>
 </head>
 <body>
@@ -207,11 +373,22 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   <div class="section-label">Models</div>
   <div id="model-list"><div class="fp-empty">Loading…</div></div>
 
-  <div id="mode-wrap">
+  <!-- Object browser -->
+  <div class="section-label" id="obj-browser-label" style="display:none">Objects</div>
+  <div id="obj-browser" style="display:none; flex:1; overflow-y:auto">
+    <div class="ob-section" id="obs-streams"></div>
+    <div class="ob-section" id="obs-statuses"></div>
+    <div class="ob-section" id="obs-operations"></div>
+    <div class="ob-section" id="obs-goals"></div>
+    <div class="ob-section" id="obs-tasks"></div>
+  </div>
+
+  <div id="mode-wrap" style="flex-shrink:0">
     <div class="section-label" style="padding-top:0">Graph Mode</div>
     <div id="mode-toggle">
-      <button class="mode-btn active" data-mode="dataflow">Dataflow</button>
-      <button class="mode-btn" data-mode="effects">Effects</button>
+      <label class="mode-cb-row"><input type="checkbox" id="cb-dataflow" checked><span>Dataflow</span></label>
+      <label class="mode-cb-row"><input type="checkbox" id="cb-when"><span>When</span></label>
+      <label class="mode-cb-row"><input type="checkbox" id="cb-effects"><span>Effects</span></label>
     </div>
   </div>
 
@@ -228,7 +405,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
     <select id="task-select" style="display:none"></select>
     <button class="btn primary" id="btn-start" style="display:none" onclick="onStart()">▶ Start</button>
     <button class="btn danger" id="btn-stop" style="display:none" onclick="onStop()">■ Stop</button>
-    <button class="btn" id="btn-layout" style="display:none" onclick="resetLayout()">⊞ Layout</button>
+    <div id="file-menu" style="display:none">
+      <button class="btn-save" id="btn-save" onclick="doSave(false)">💾 Save</button>
+      <button class="btn-save" id="btn-save-as" onclick="doSave(true)">Save As…</button>
+    </div>
   </div>
   <div id="cy-wrap">
     <div id="cy">
@@ -238,6 +418,52 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       </div>
     </div>
     <div id="cy-tooltip"></div>
+    <!-- Object editor floating panel (draggable) -->
+    <div id="canvas-editor">
+      <div id="canvas-editor-head">
+        <span id="canvas-editor-title" style="font-size:11px;color:var(--muted);font-weight:500"></span>
+        <button onclick="toggleCanvasEditor()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;margin-left:auto">✕</button>
+      </div>
+      <div id="canvas-editor-body">
+        <div id="obj-editor">
+          <div class="oe-section" id="oes-streams">
+            <div class="oe-header" onclick="toggleOeSection('streams')"><span><span class="oe-toggle" id="oet-streams">▸</span>Streams</span><button class="oe-add" onclick="event.stopPropagation();openNewForm('streams')" title="Add stream">+</button></div>
+            <div class="oe-list" id="oel-streams"></div>
+            <div class="oe-new-form" id="oenf-streams"></div>
+          </div>
+          <div class="oe-section" id="oes-statuses">
+            <div class="oe-header" onclick="toggleOeSection('statuses')"><span><span class="oe-toggle" id="oet-statuses">▸</span>Statuses</span><button class="oe-add" onclick="event.stopPropagation();openNewForm('statuses')" title="Add status">+</button></div>
+            <div class="oe-list" id="oel-statuses"></div>
+            <div class="oe-new-form" id="oenf-statuses"></div>
+          </div>
+          <div class="oe-section" id="oes-operations">
+            <div class="oe-header" onclick="toggleOeSection('operations')"><span><span class="oe-toggle" id="oet-operations">▸</span>Operations</span><button class="oe-add" onclick="event.stopPropagation();openNewForm('operations')" title="Add operation">+</button></div>
+            <div class="oe-list" id="oel-operations"></div>
+            <div class="oe-new-form" id="oenf-operations"></div>
+          </div>
+          <div class="oe-section" id="oes-goals">
+            <div class="oe-header" onclick="toggleOeSection('goals')"><span><span class="oe-toggle" id="oet-goals">▸</span>Goals</span><button class="oe-add" onclick="event.stopPropagation();openNewForm('goals')" title="Add goal">+</button></div>
+            <div class="oe-list" id="oel-goals"></div>
+            <div class="oe-new-form" id="oenf-goals"></div>
+          </div>
+          <div class="oe-section" id="oes-tasks">
+            <div class="oe-header" onclick="toggleOeSection('tasks')"><span><span class="oe-toggle" id="oet-tasks">▸</span>Tasks</span><button class="oe-add" onclick="event.stopPropagation();openNewForm('tasks')" title="Add task">+</button></div>
+            <div class="oe-list" id="oel-tasks"></div>
+            <div class="oe-new-form" id="oenf-tasks"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="conn-hint"></div>
+    <!-- SVG overlay for drag-connection rubber-band line -->
+    <svg id="conn-svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:50"></svg>
+    <!-- Connection drawing tool (bottom-left corner) -->
+    <div id="conn-tool">
+      <button class="ct-btn active" id="ct-cursor" data-mode="cursor" title="Cursor (move)">✛</button>
+      <button class="ct-btn" id="ct-inout" data-mode="inout" title="Draw in/out stream connection">⇄</button>
+      <button class="ct-btn" id="ct-when" data-mode="when" title="Draw when (condition) connection">?</button>
+      <button class="ct-btn" id="ct-effect" data-mode="effect" title="Draw effect connection">→</button>
+    </div>
     <!-- Floating panels (positioned by JS) -->
     <div class="fp" id="fp-goals" style="left:16px;bottom:16px;display:none">
       <div class="fp-header">Goals <span class="count-badge" id="goals-badge">0</span></div>
@@ -365,18 +591,34 @@ const S = {
   currentModel: null,
   modelDef: null,
   liveState: null,
-  graphMode: 'dataflow',
+  graphMode: (() => {
+    try { return JSON.parse(localStorage.getItem('asdf_graphMode')) || { dataflow: true, when: false, effects: false }; }
+    catch { return { dataflow: true, when: false, effects: false }; }
+  })(),
+  canvasEditorOpen: false,
   ws: null,
   cy: null,
   wsRetry: 0,
-  selectedOpOutput: null, // null = show all; string = show only that op's stdout
-  selectedOp: null,       // null = no op selected; string = selected op name for detail panel
-  streamStatusExpanded: new Set(), // stream names whose status cluster is expanded
-  detachedStatuses: new Set(),     // full status names (e.g. "temperature.ready") that are free-floating
-  detachedPositions: new Map(),    // statusName → {x,y} persisted across renderGraph calls
-  opOutputExpanded: new Set(),     // op names whose output stream cluster is expanded
-  detachedOpOutputs: new Set(),    // op names whose output is detached as a floating node
-  detachedOpPositions: new Map(),  // opName → {x,y} for detached op output nodes
+  selectedOpOutput: null,  // null = show all; string = show only that op's stdout
+  selectedOp: null,        // null = no op selected; string = selected op name for detail panel
+  streamStatusExpanded: new Set(),
+  detachedStatuses: new Set(),
+  detachedPositions: new Map(),
+  opOutputExpanded: new Set(),
+  detachedOpOutputs: new Set(),
+  detachedOpPositions: new Map(),
+  // Connection drawing mode
+  nodePositions: {},       // nodeId → {x,y} — persisted across renderGraph calls
+  savedZoom: null,
+  savedPan: null,
+  connMode: 'cursor',      // 'cursor' | 'inout' | 'when' | 'effect'
+  connFirst: null,         // (legacy) first node for two-click connection
+  _connDrag: null,         // active drag-connection state
+  // Object editor state
+  oeOpen: new Set(),       // which sections are expanded in the object editor
+  oeSelected: {},          // kind → name of selected (form-open) item
+  canvasEditorKind: null,  // kind shown in single-item mode (null = browser mode)
+  canvasEditorName: null,  // name shown in single-item mode
 };
 
 // ── API helpers ──────────────────────────────────────────────────────────────
@@ -393,13 +635,19 @@ async function loadModels() {
 }
 
 async function selectModel(name) {
+  const switching = S.currentModel !== name;
   S.currentModel = name;
-  S.streamStatusExpanded = new Set();
-  S.detachedStatuses = new Set();
-  S.detachedPositions = new Map();
-  S.opOutputExpanded = new Set();
-  S.detachedOpOutputs = new Set();
-  S.detachedOpPositions = new Map();
+  if (switching) {
+    S.nodePositions = {};
+    S.savedZoom = null;
+    S.savedPan = null;
+    S.streamStatusExpanded = new Set();
+    S.detachedStatuses = new Set();
+    S.detachedPositions = new Map();
+    S.opOutputExpanded = new Set();
+    S.detachedOpOutputs = new Set();
+    S.detachedOpPositions = new Map();
+  }
   S.modelDef = await apiFetch(`/api/models/${name}`);
   try { S.liveState = await apiFetch(`/api/models/${name}/state`); } catch { S.liveState = null; }
   renderAll();
@@ -433,6 +681,16 @@ function connectWS(model) {
   ws.onmessage = e => {
     try {
       const msg = JSON.parse(e.data);
+      if (msg.type === 'model_def') {
+        S.modelDef = msg.model;
+        renderObjBrowser(S.modelDef);
+        renderObjEditor(S.modelDef);
+        renderFloatingPanels();
+        renderRightPanel();
+        renderGraph();
+        refreshCanvasEditor();
+        return;
+      }
       S.liveState = msg;
       updateLiveUI();
     } catch {}
@@ -498,6 +756,8 @@ function renderSidebar() {
 function renderAll() {
   renderSidebar();
   renderToolbar();
+  renderObjBrowser(S.modelDef);
+  renderObjEditor(S.modelDef);
   renderGraph();
   renderRightPanel();
   renderFloatingPanels();
@@ -516,7 +776,8 @@ function renderToolbar() {
 
   document.getElementById('btn-start').style.display = running ? 'none' : '';
   document.getElementById('btn-stop').style.display = running ? '' : 'none';
-  document.getElementById('btn-layout').style.display = '';
+  document.getElementById('file-menu').style.display = '';
+  document.getElementById('conn-tool').style.display = 'flex';
 }
 
 // ── Render: Right panel ──────────────────────────────────────────────────────
@@ -698,20 +959,6 @@ function updateLiveUI() {
       if (fp && live.output_log.length > 0) fp.style.display = '';
     }
   }
-  // Update stream detail panel if open
-  const detailPanel = document.getElementById('fp-stream-detail');
-  if (detailPanel && detailPanel.style.display !== 'none') {
-    const nameEl = detailPanel.querySelector('.fp-header span:first-child');
-    if (nameEl) {
-      const sName = nameEl.dataset.stream;
-      if (sName) {
-        const s = S.modelDef?.streams?.find(x => x.name === sName);
-        const raw = live.streams?.[sName];
-        const lv = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
-        if (s) showStreamDetail(s, lv);
-      }
-    }
-  }
 }
 
 function isStatusViolatingGoal(statusName, currentVal) {
@@ -867,82 +1114,138 @@ function extractStreamRefs(expr, streamNames) {
 }
 
 // Shared dagre subset helper — only "main" nodes participate in layout.
-// Toggle/row/port nodes are hidden, positioned manually after layout.
 const MAIN_KINDS = new Set(['stream', 'op', 'status', 'output']);
 
-function buildElements(def, live, mode) {
-  const nodes = [], edges = [];
+// Build all cytoscape NODES. Edges are added separately by updateEdges().
+function buildNodes(def, live) {
+  const nodes = [];
   const snap = {};
   for (const [k, entry] of Object.entries((live?.statuses) || {})) snap[k] = entry.value;
   const streamNameSet = new Set(def.streams.map(s => s.name));
 
-  if (mode === 'dataflow') {
-    // ── Stream nodes ──────────────────────────────────────────────────────
-    for (const s of def.streams) {
-      const raw = live?.streams?.[s.name];
-      const v = raw === null || raw === undefined ? '—'
-        : (typeof raw === 'object' && raw.$ref ? '<ref>' : JSON.stringify(raw));
-      nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) } });
-      // Toggle circle — hidden via inline style until repositionListItems shows it
-      nodes.push({ data: { id: `stoggle_${cssId(s.name)}`, kind: 'stream_toggle', name: s.name }, style: { display: 'none' } });
-      // Status panel — separate grey box below stream, shown only when expanded
-      if (S.streamStatusExpanded.has(s.name)) {
-        nodes.push({ data: { id: `spanel_${cssId(s.name)}`, kind: 'status_panel', name: s.name }, style: { display: 'none' } });
-      }
+  // ── Stream nodes ──────────────────────────────────────────────────────────
+  for (const s of def.streams) {
+    const raw = live?.streams?.[s.name];
+    const v = raw === null || raw === undefined ? '—'
+      : (typeof raw === 'object' && raw.$ref ? '<ref>' : JSON.stringify(raw));
+    nodes.push({ data: { id: `stream_${cssId(s.name)}`, label: `${s.name}\n${v}`, kind: 'stream', name: s.name, liveValue: v, ty: JSON.stringify(s.ty) } });
+    nodes.push({ data: { id: `stoggle_${cssId(s.name)}`, kind: 'stream_toggle', name: s.name }, style: { display: 'none' } });
+    if (S.streamStatusExpanded.has(s.name)) {
+      nodes.push({ data: { id: `spanel_${cssId(s.name)}`, kind: 'status_panel', name: s.name }, style: { display: 'none' } });
     }
+  }
 
-    // ── Status nodes ───────────────────────────────────────────────────────
-    for (const s of def.statuses) {
-      const v = snap[s.name] ?? '?';
-      const owner = streamOwnerOf(s.name);
-      if (owner) {
-        const shortName = s.name.split('.').pop();
-        const detached = S.detachedStatuses.has(s.name);
-        if (detached) {
-          // Detached: standalone status bubble, connected by dashed ownership edge
-          nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${shortName}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: true, parentStream: owner } });
-          edges.push({ data: { id: `e_own_${cssId(s.name)}`, source: `status_${cssId(s.name)}`, target: `stream_${cssId(owner)}`, kind: 'ownership' } });
-        } else if (S.streamStatusExpanded.has(owner)) {
-          // Expanded: list row + port circle, both hidden until positioned
-          nodes.push({ data: { id: `srow_${cssId(s.name)}`, kind: 'status_row', name: s.name, label: `${shortName}: ${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), parentStream: owner }, style: { display: 'none' } });
-          nodes.push({ data: { id: `sport_${cssId(s.name)}`, kind: 'status_port', name: s.name, parentStream: owner }, style: { display: 'none' } });
-        }
-        // collapsed & not detached → no node at all
-      } else {
-        nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${s.name}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: false, parentStream: null } });
+  // ── Status nodes ──────────────────────────────────────────────────────────
+  for (const s of def.statuses) {
+    const v = snap[s.name] ?? '?';
+    const owner = streamOwnerOf(s.name);
+    if (owner) {
+      const shortName = s.name.split('.').pop();
+      const detached = S.detachedStatuses.has(s.name);
+      if (detached) {
+        nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${shortName}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: true, parentStream: owner } });
+      } else if (S.streamStatusExpanded.has(owner)) {
+        nodes.push({ data: { id: `srow_${cssId(s.name)}`, kind: 'status_row', name: s.name, label: `${shortName}: ${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), parentStream: owner }, style: { display: 'none' } });
+        nodes.push({ data: { id: `sport_${cssId(s.name)}`, kind: 'status_port', name: s.name, parentStream: owner }, style: { display: 'none' } });
       }
+      // collapsed & not detached → no node
+    } else {
+      nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${s.name}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: false, parentStream: null } });
     }
+  }
 
-    // ── Operation nodes + edges ────────────────────────────────────────────
+  // ── Operation nodes ───────────────────────────────────────────────────────
+  for (const op of def.operations) {
+    const opExpanded = S.opOutputExpanded.has(op.name);
+    const streamOuts = op.outputs.filter(o => streamNameSet.has(o));
+    nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name } });
+    if (streamOuts.length > 0 || op.code != null) {
+      nodes.push({ data: { id: `optoggle_${cssId(op.name)}`, kind: 'op_toggle', name: op.name }, style: { display: 'none' } });
+    }
+    if (opExpanded && !S.detachedOpOutputs.has(op.name)) {
+      const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
+      nodes.push({ data: { id: `oppanel_${cssId(op.name)}`, kind: 'op_panel', name: op.name }, style: { display: 'none' } });
+      nodes.push({ data: { id: `orow_${cssId(op.name)}`, kind: 'output_row', name: 'output', label: `output (${liveLines.length})`, opName: op.name }, style: { display: 'none' } });
+    }
+    if (S.detachedOpOutputs.has(op.name)) {
+      const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
+      nodes.push({ data: { id: `op_output_${cssId(op.name)}`, kind: 'output', name: op.name, label: `output (${liveLines.length})`, opName: op.name, detached: true } });
+    }
+  }
+
+  return nodes;
+}
+
+// Build edges based on current mode. Does NOT include nodes.
+function buildEdges(def, mode) {
+  const edges = [];
+  const streamNameSet = new Set(def.streams.map(s => s.name));
+
+  if (mode.dataflow) {
+    // Stream → op inputs and op → stream outputs
     for (const op of def.operations) {
-      const opExpanded = S.opOutputExpanded.has(op.name);
-      const streamOuts = op.outputs.filter(o => streamNameSet.has(o));
-      nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name } });
-      // Toggle: add for any op that has stream outputs OR inline code
-      if (streamOuts.length > 0 || op.code != null) {
-        nodes.push({ data: { id: `optoggle_${cssId(op.name)}`, kind: 'op_toggle', name: op.name }, style: { display: 'none' } });
-      }
       for (const inp of op.inputs) {
         if (streamNameSet.has(inp)) {
           edges.push({ data: { id: `e_in_${cssId(inp)}_${cssId(op.name)}`, source: `stream_${cssId(inp)}`, target: `op_${cssId(op.name)}`, kind: 'dataflow' } });
         }
       }
-      // Output stream edges always from the main op circle
-      for (const out of streamOuts) {
-        edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' } });
+      for (const out of op.outputs) {
+        if (streamNameSet.has(out)) {
+          edges.push({ data: { id: `e_out_${cssId(op.name)}_${cssId(out)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(out)}`, kind: 'dataflow' } });
+        }
       }
-      // When expanded: panel + output row below the op box (unless output is detached)
-      if (opExpanded && !S.detachedOpOutputs.has(op.name)) {
-        const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
-        nodes.push({ data: { id: `oppanel_${cssId(op.name)}`, kind: 'op_panel', name: op.name }, style: { display: 'none' } });
-        nodes.push({ data: { id: `orow_${cssId(op.name)}`, kind: 'output_row', name: 'output', label: `output (${liveLines.length})`, opName: op.name }, style: { display: 'none' } });
+    }
+    // Stream → stream reactive deps
+    for (const s of def.streams) {
+      if (s.expr) {
+        for (const ref of extractStreamRefs(s.expr, streamNameSet)) {
+          edges.push({ data: { id: `e_dep_${cssId(ref)}_${cssId(s.name)}`, source: `stream_${cssId(ref)}`, target: `stream_${cssId(s.name)}`, kind: 'reactive' } });
+        }
       }
-      // Detached op output: standalone purple node (dagre-positioned, position overridden later)
-      if (S.detachedOpOutputs.has(op.name)) {
-        const liveLines = (S.liveState?.per_op_output?.[op.name] ?? []);
-        nodes.push({ data: { id: `op_output_${cssId(op.name)}`, kind: 'output', name: op.name, label: `output (${liveLines.length})`, opName: op.name, detached: true } });
+    }
+    // Ownership edges for detached statuses
+    for (const s of def.statuses) {
+      if (S.detachedStatuses.has(s.name)) {
+        const owner = streamOwnerOf(s.name);
+        if (owner) edges.push({ data: { id: `e_own_${cssId(s.name)}`, source: `status_${cssId(s.name)}`, target: `stream_${cssId(owner)}`, kind: 'ownership' } });
       }
-      // Effect edges
+    }
+  }
+
+  if (mode.when) {
+    // Status → op condition edges
+    for (const op of def.operations) {
+      if (op.condition) {
+        for (const dep of condStatusDeps(op.condition)) {
+          const owner = streamOwnerOf(dep);
+          const expanded = owner && S.streamStatusExpanded.has(owner);
+          const detached = owner && S.detachedStatuses.has(dep);
+          const srcId = (expanded && !detached) ? `sport_${cssId(dep)}` : `status_${cssId(dep)}`;
+          // Only add edge if source node exists
+          edges.push({ data: { id: `e_cond_${cssId(dep)}_${cssId(op.name)}`, source: srcId, target: `op_${cssId(op.name)}`, kind: 'condition' } });
+        }
+      }
+    }
+  }
+
+  if (mode.effects) {
+    // Op → status status_output edges (&syntax, distinct color)
+    for (const op of def.operations) {
+      for (const so of (op.status_outputs || [])) {
+        const owner = streamOwnerOf(so);
+        const detached = owner && S.detachedStatuses.has(so);
+        const expanded = owner && S.streamStatusExpanded.has(owner);
+        if (detached || !owner) {
+          edges.push({ data: { id: `e_so_${cssId(op.name)}_${cssId(so)}`, source: `op_${cssId(op.name)}`, target: `status_${cssId(so)}`, kind: 'status_output' } });
+        } else if (expanded) {
+          edges.push({ data: { id: `e_so_${cssId(op.name)}_${cssId(so)}`, source: `op_${cssId(op.name)}`, target: `sport_${cssId(so)}`, kind: 'status_output' } });
+        } else if (owner) {
+          edges.push({ data: { id: `e_so_${cssId(op.name)}_${cssId(owner)}`, source: `op_${cssId(op.name)}`, target: `stream_${cssId(owner)}`, kind: 'status_output' } });
+        }
+      }
+    }
+    // Op → status effect edges
+    for (const op of def.operations) {
       const seenToggle = new Set();
       for (const eff of op.effects) {
         const owner = streamOwnerOf(eff.target);
@@ -962,35 +1265,20 @@ function buildElements(def, live, mode) {
         }
       }
     }
-
-    // ── Stream dependency edges ────────────────────────────────────────────
-    for (const s of def.streams) {
-      if (s.expr) {
-        for (const ref of extractStreamRefs(s.expr, streamNameSet)) {
-          edges.push({ data: { id: `e_dep_${cssId(ref)}_${cssId(s.name)}`, source: `stream_${cssId(ref)}`, target: `stream_${cssId(s.name)}`, kind: 'reactive' } });
-        }
-      }
-    }
-
-  } else {
-    // ── Effects mode — simple standalone nodes ─────────────────────────────
-    for (const s of def.statuses) {
-      const v = snap[s.name] ?? '?';
-      nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${s.name}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty) } });
-    }
-    for (const op of def.operations) {
-      nodes.push({ data: { id: `op_${cssId(op.name)}`, label: op.name, kind: 'op', name: op.name } });
-      for (const eff of op.effects) {
-        edges.push({ data: { id: `e_eff_${cssId(op.name)}_${cssId(eff.target)}`, source: `op_${cssId(op.name)}`, target: `status_${cssId(eff.target)}`, kind: 'effect', label: eff.values.join('/') } });
-      }
-      if (op.condition) {
-        for (const dep of condStatusDeps(op.condition)) {
-          edges.push({ data: { id: `e_cond_${cssId(dep)}_${cssId(op.name)}`, source: `status_${cssId(dep)}`, target: `op_${cssId(op.name)}`, kind: 'condition' } });
-        }
-      }
-    }
   }
-  return [...nodes, ...edges];
+
+  return edges;
+}
+
+// Update only edges (no relayout). Call this when mode checkboxes change.
+function updateEdges() {
+  if (!S.cy || !S.modelDef) return;
+  S.cy.edges().remove();
+  const edges = buildEdges(S.modelDef, S.graphMode);
+  // Filter out edges whose source/target nodes don't exist
+  const nodeIds = new Set(S.cy.nodes().map(n => n.id()));
+  const validEdges = edges.filter(e => nodeIds.has(e.data.source) && nodeIds.has(e.data.target));
+  if (validEdges.length) S.cy.add(validEdges);
 }
 
 function condStatusDeps(c) {
@@ -1013,13 +1301,15 @@ function renderGraph() {
   }
   if (empty) empty.style.display = 'none';
 
-  const elements = buildElements(def, S.liveState, S.graphMode);
+  const elements = buildNodes(def, S.liveState);
 
-  // Preserve viewport when toggling expand/collapse
-  let _savedZoom = null, _savedPan = null;
+  // Save viewport and node positions before destroying
   if (S.cy) {
-    _savedZoom = S.cy.zoom();
-    _savedPan = { ...S.cy.pan() };
+    S.savedZoom = S.cy.zoom();
+    S.savedPan = { ...S.cy.pan() };
+    S.cy.nodes().forEach(n => {
+      if (MAIN_KINDS.has(n.data('kind'))) S.nodePositions[n.id()] = { ...n.position() };
+    });
     S.cy.destroy(); S.cy = null;
   }
 
@@ -1031,12 +1321,73 @@ function renderGraph() {
     minZoom: 0.2, maxZoom: 3,
   });
 
-  const layout = S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 40, rankSep: 90, padding: 30, fit: _savedZoom === null });
-  layout.one('layoutstop', () => {
+  // Apply connection mode to new cy instance
+  S.cy.userPanningEnabled(S.connMode === 'cursor');
+  S.cy.autoungrabify(S.connMode !== 'cursor');
+
+  // Check if we have saved positions for main nodes
+  const hasPos = S.cy.nodes().some(n => MAIN_KINDS.has(n.data('kind')) && S.nodePositions[n.id()]);
+
+  if (hasPos) {
+    // Restore saved positions — no relayout
+    S.cy.nodes().forEach(n => {
+      const p = S.nodePositions[n.id()];
+      if (p) n.position(p);
+    });
     repositionListItems();
-    if (_savedZoom !== null && S.cy) { S.cy.zoom(_savedZoom); S.cy.pan(_savedPan); }
+    updateEdges();
+    if (S.savedZoom !== null) { S.cy.zoom(S.savedZoom); S.cy.pan(S.savedPan); }
+  } else {
+    // First load — run dagre with dataflow edges for good initial positioning
+    const layoutEdges = buildEdges(def, { dataflow: true, when: false, effects: false });
+    const nodeIds = new Set(S.cy.nodes().map(n => n.id()));
+    const validLayoutEdges = layoutEdges.filter(e => nodeIds.has(e.data.source) && nodeIds.has(e.data.target));
+    if (validLayoutEdges.length) S.cy.add(validLayoutEdges);
+
+    const layout = S.cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 50, rankSep: 100, padding: 40, fit: true });
+    layout.one('layoutstop', () => {
+      S.cy.edges().remove(); // remove temp layout edges
+      repositionListItems();
+      updateEdges(); // add mode-filtered edges
+    });
+    layout.run();
+  }
+
+  // ── Bug fix: toggle circles and panels follow parent nodes on drag ──────
+  S.cy.on('drag', 'node[kind="stream"]', evt => {
+    const n = evt.target;
+    const id = n.id().replace(/^stream_/, '');
+    const p = n.position();
+    const toggle = S.cy.$(`#stoggle_${id}`);
+    if (toggle.length && toggle.style('display') !== 'none') toggle.position({ x: p.x + 49, y: p.y });
+    const panel = S.cy.$(`#spanel_${id}`);
+    if (panel.length && panel.style('display') !== 'none') {
+      const ph = parseFloat(panel.style('height')) || 0;
+      panel.position({ x: p.x, y: p.y + 20 + 4 + ph / 2 });
+      // Reposition status rows within
+      const rows = S.cy.nodes('[kind="status_row"]').filter(r => r.data('parentStream') === n.data('name'));
+      const ROW_H = 20, ROW_GAP = 3, PAD_V = 6;
+      rows.each((row, i) => {
+        row.position({ x: p.x, y: p.y + 20 + 4 + PAD_V + ROW_H / 2 + i * (ROW_H + ROW_GAP) });
+        const port = S.cy.$(`#sport_${row.id().replace(/^srow_/, '')}`);
+        if (port.length) port.position({ x: p.x + 57, y: row.position().y });
+      });
+    }
   });
-  layout.run();
+  S.cy.on('drag', 'node[kind="op"]', evt => {
+    const n = evt.target;
+    const id = n.id().replace(/^op_/, '');
+    const p = n.position();
+    const toggle = S.cy.$(`#optoggle_${id}`);
+    if (toggle.length && toggle.style('display') !== 'none') toggle.position({ x: p.x + 54, y: p.y });
+    const panel = S.cy.$(`#oppanel_${id}`);
+    if (panel.length && panel.style('display') !== 'none') {
+      const ph = parseFloat(panel.style('height')) || 0;
+      panel.position({ x: p.x, y: p.y + 18 + 4 + ph / 2 });
+      const row = S.cy.$(`#orow_${id}`);
+      if (row.length) row.position({ x: p.x, y: p.y + 18 + 4 + 6 + 10 });
+    }
+  });
 
   // Tooltip on hover
   const tooltip = document.getElementById('cy-tooltip');
@@ -1066,14 +1417,39 @@ function renderGraph() {
     tooltip.style.top = `${e.originalEvent.clientY - rect.top + 12}px`;
   });
   S.cy.on('mouseout', 'node', () => { tooltip.style.display = 'none'; });
-  // Tap stream BODY → open stream detail panel (not toggle)
+  // ── Connection drawing: drag-based ─────────────────────────────────────
+  // mousedown on a node in draw mode starts a rubber-band drag
+  S.cy.on('mousedown', 'node', e => {
+    if (S.connMode === 'cursor') return;
+    const n = e.target;
+    const kind = n.data('kind');
+    if (!['stream', 'status', 'op'].includes(kind)) return;
+
+    const validSrc = (S.connMode === 'inout' && (kind === 'stream' || kind === 'op'))
+      || (S.connMode === 'when'   && (kind === 'op'     || kind === 'status'))
+      || (S.connMode === 'effect' && (kind === 'op'     || kind === 'status'));
+    if (!validSrc) return;
+
+    const rp = n.renderedPosition();
+    S._connDrag = {
+      srcNode: n,
+      srcKind: kind,
+      srcName: n.data('name'),
+      x: rp.x,
+      y: rp.y,
+    };
+    n.addClass('conn-highlight');
+    const hint = document.getElementById('conn-hint');
+    if (hint) hint.textContent = 'Drag to target node…';
+    // Prevent cy from panning during drag
+    e.preventDefault?.();
+  });
+
+  // Tap stream BODY → open canvas editor for this stream in cursor mode
   S.cy.on('tap', 'node[kind="stream"]', e => {
+    if (S.connMode !== 'cursor') return;
     const name = e.target.data('name');
-    const s = def.streams.find(x => x.name === name);
-    if (!s) return;
-    const raw = S.liveState?.streams?.[name];
-    const lv = raw === null || raw === undefined ? '—' : JSON.stringify(raw);
-    showStreamDetail(s, lv);
+    selectObjBrowser('streams', name);
   });
   // Tap stream TOGGLE CIRCLE → expand/collapse status cluster
   S.cy.on('tap', 'node[kind="stream_toggle"]', e => {
@@ -1092,10 +1468,18 @@ function renderGraph() {
     const opName = e.target.data('opName');
     if (opName) showOpOutput(opName);
   });
-  // Tap op node → show op detail panel with cache toggles
+  // Tap op node → show op detail panel + canvas editor in cursor mode
   S.cy.on('tap', 'node[kind="op"]', (e) => {
-    S.selectedOp = e.target.data('name');
+    if (S.connMode !== 'cursor') return;
+    const name = e.target.data('name');
+    S.selectedOp = name;
     renderOpDetail(S.modelDef, S.liveState);
+    selectObjBrowser('operations', name);
+  });
+  // Tap status node → open canvas editor in cursor mode
+  S.cy.on('tap', 'node[kind="status"]', (e) => {
+    if (S.connMode !== 'cursor') return;
+    selectObjBrowser('statuses', e.target.data('name'));
   });
   // Tap background → deselect op
   S.cy.on('tap', (e) => {
@@ -1176,12 +1560,14 @@ function graphStyle() {
     { selector: 'node[kind="op"]', style: { 'background-color': '#2b1f08', 'border-color': '#d29922', 'border-width': 1.5, 'color': '#e3b341', label: 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'Inter', sans-serif", 'font-size': 10, 'font-weight': 500, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 3, width: 120, height: 36 }},
     { selector: 'edge[kind="dataflow"]', style: { 'line-color': '#30363d', 'target-arrow-color': '#30363d', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
     { selector: 'edge[kind="effect"]', style: { 'line-color': '#3fb950', 'target-arrow-color': '#3fb950', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5, label: 'data(label)', 'font-size': 9, color: '#8b949e' }},
+    { selector: 'edge[kind="status_output"]', style: { 'line-color': '#bc8cff', 'target-arrow-color': '#bc8cff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
     { selector: 'edge[kind="condition"]', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
     { selector: 'edge[kind="reactive"]', style: { 'line-color': '#388bfd', 'target-arrow-color': '#388bfd', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
     { selector: 'edge[kind="stdout"]', style: { 'line-color': '#6e40c9', 'target-arrow-color': '#6e40c9', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [2,4], width: 1, opacity: 0.4 }},
     { selector: 'edge[kind="ownership"]', style: { 'line-color': '#30363d', 'line-style': 'dashed', 'line-dash-pattern': [3,6], 'target-arrow-shape': 'none', 'source-arrow-shape': 'none', 'curve-style': 'bezier', width: 1, opacity: 0.55 }},
     { selector: 'node[kind="status_panel"], node[kind="op_panel"]', style: { 'background-color': '#161b22', 'border-color': '#30363d', 'border-width': 1, label: '', shape: 'round-rectangle', 'corner-radius': 6, 'z-index': 2, events: 'no' }},
     { selector: ':selected', style: { 'border-color': '#bc8cff', 'border-width': 2.5 }},
+    { selector: '.conn-highlight', style: { 'border-color': '#f0c040', 'border-width': 3 }},
   ];
 }
 
@@ -1282,14 +1668,22 @@ function resetLayout() {
   layout.run();
 }
 
-// ── Mode toggle ──────────────────────────────────────────────────────────────
-document.querySelectorAll('.mode-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    S.graphMode = btn.dataset.mode;
-    if (S.modelDef) renderGraph();
-  });
+// ── Mode checkboxes ──────────────────────────────────────────────────────────
+// Sync checkbox HTML from persisted state
+document.getElementById('cb-dataflow').checked = S.graphMode.dataflow;
+document.getElementById('cb-when').checked     = S.graphMode.when;
+document.getElementById('cb-effects').checked  = S.graphMode.effects;
+
+function saveGraphMode() { try { localStorage.setItem('asdf_graphMode', JSON.stringify(S.graphMode)); } catch {} }
+
+document.getElementById('cb-dataflow').addEventListener('change', e => {
+  S.graphMode.dataflow = e.target.checked; saveGraphMode(); updateEdges();
+});
+document.getElementById('cb-when').addEventListener('change', e => {
+  S.graphMode.when = e.target.checked; saveGraphMode(); updateEdges();
+});
+document.getElementById('cb-effects').addEventListener('change', e => {
+  S.graphMode.effects = e.target.checked; saveGraphMode(); updateEdges();
 });
 
 // ── Inline value editing ─────────────────────────────────────────────────────
@@ -1377,6 +1771,1005 @@ document.querySelectorAll('.fp-header').forEach(header => {
   });
 });
 
+// ── Connection tool buttons ───────────────────────────────────────────────────
+document.querySelectorAll('.ct-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    S.connMode = btn.dataset.mode;
+    // Cancel any pending drag/click
+    if (S.cy && S.connFirst) { S.cy.nodes().removeClass('conn-highlight'); S.connFirst = null; }
+    if (S._connDrag) { S.cy?.nodes().removeClass('conn-highlight'); S._connDrag = null; clearDragLine?.(); }
+    document.querySelectorAll('.ct-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    // Disable node dragging and canvas panning when in draw mode
+    if (S.cy) {
+      S.cy.userPanningEnabled(S.connMode === 'cursor');
+      S.cy.autoungrabify(S.connMode !== 'cursor');
+    }
+  });
+});
+
+// ── Drag-connection rubber-band SVG line ──────────────────────────────────────
+function updateDragLine(x1, y1, x2, y2) {
+  const svg = document.getElementById('conn-svg');
+  if (!svg) return;
+  let line = svg.querySelector('line');
+  if (!line) {
+    line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('stroke', '#f0c040');
+    line.setAttribute('stroke-width', '2');
+    line.setAttribute('stroke-dasharray', '6 3');
+    svg.appendChild(line);
+  }
+  line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+  line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+}
+function clearDragLine() {
+  const svg = document.getElementById('conn-svg');
+  if (svg) svg.innerHTML = '';
+  const hint = document.getElementById('conn-hint');
+  if (hint) hint.textContent = '';
+}
+
+// Global drag-connection mouse tracking
+document.addEventListener('mousemove', e => {
+  if (!S._connDrag || !S.cy) return;
+  const wrap = document.getElementById('cy-wrap');
+  const rect = wrap.getBoundingClientRect();
+  updateDragLine(S._connDrag.x, S._connDrag.y, e.clientX - rect.left, e.clientY - rect.top);
+});
+
+document.addEventListener('mouseup', e => {
+  if (!S._connDrag || !S.cy) return;
+  const drag = S._connDrag;
+  S._connDrag = null;
+  S.cy.nodes().removeClass('conn-highlight');
+  clearDragLine();
+
+  // Find which cy node is under the cursor
+  const wrap = document.getElementById('cy-wrap');
+  const rect = wrap.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  let target = null;
+  S.cy.nodes().forEach(n => {
+    const bb = n.renderedBoundingBox();
+    if (mx >= bb.x1 && mx <= bb.x2 && my >= bb.y1 && my <= bb.y2) target = n;
+  });
+  if (!target || target === drag.srcNode) return;
+
+  const tKind = target.data('kind');
+  if (!['stream', 'status', 'op'].includes(tKind)) return;
+
+  const srcKind = drag.srcKind;
+  if (S.connMode === 'inout') {
+    if (srcKind === 'op' && tKind === 'stream') addOpOutput(drag.srcName, target.data('name'));
+    else if (srcKind === 'stream' && tKind === 'op') addOpInput(target.data('name'), drag.srcName);
+  } else if (S.connMode === 'when') {
+    if (srcKind === 'op' && tKind === 'status') addCondition(drag.srcName, target.data('name'));
+    else if (srcKind === 'status' && tKind === 'op') addCondition(target.data('name'), drag.srcName);
+  } else if (S.connMode === 'effect') {
+    if (srcKind === 'op' && tKind === 'status') addEffect(drag.srcName, target.data('name'));
+    else if (srcKind === 'status' && tKind === 'op') addEffect(target.data('name'), drag.srcName);
+  }
+});
+
+// ── Canvas editor refresh ─────────────────────────────────────────────────────
+function refreshCanvasEditor() {
+  if (!S.canvasEditorOpen || !S.modelDef) return;
+  const body = document.getElementById('canvas-editor-body');
+  if (!body) return;
+  // If canvas editor is showing the full browser (obj-editor is present), re-render it
+  if (body.querySelector('#obj-editor')) {
+    renderObjEditor(S.modelDef);
+    return;
+  }
+  // Single-item mode: re-render using tracked kind/name
+  if (S.canvasEditorKind && S.canvasEditorName) {
+    showSingleItemEditor(S.canvasEditorKind, S.canvasEditorName);
+    const titleEl = document.getElementById('canvas-editor-title');
+    if (titleEl) titleEl.textContent = S.canvasEditorKind.slice(0,-1).toUpperCase();
+  }
+}
+
+// ── Connection drawing helpers ────────────────────────────────────────────────
+async function refreshModelDef() {
+  if (!S.currentModel) return;
+  S.modelDef = await apiFetch(`/api/models/${S.currentModel}`);
+  renderObjBrowser(S.modelDef);
+  renderObjEditor(S.modelDef);
+  renderFloatingPanels();
+  renderRightPanel();
+  renderGraph();
+  refreshCanvasEditor();
+}
+
+async function addOpInput(opName, streamName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  const inputs = [...new Set([...(op.inputs || []), streamName])];
+  await apiFetch(`/api/models/${S.currentModel}/def/operations/${opName}`, {
+    method: 'PUT', body: JSON.stringify({ inputs })
+  });
+  await refreshModelDef();
+}
+
+async function addOpOutput(opName, streamName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  const outputs = [...new Set([...(op.outputs || []), streamName])];
+  await apiFetch(`/api/models/${S.currentModel}/def/operations/${opName}`, {
+    method: 'PUT', body: JSON.stringify({ outputs })
+  });
+  await refreshModelDef();
+}
+
+async function addCondition(opName, statusName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  // Add simple `status == true` condition (AND with existing if present)
+  const newCond = { cmp: { lhs: statusName, op: '==', rhs: 'true' } };
+  const condition = op.condition ? { and: [op.condition, newCond] } : newCond;
+  await apiFetch(`/api/models/${S.currentModel}/def/operations/${opName}`, {
+    method: 'PUT', body: JSON.stringify({ condition })
+  });
+  await refreshModelDef();
+}
+
+async function addEffect(opName, statusName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  const existing = op.effects || [];
+  if (existing.find(e => e.target === statusName)) return; // already exists
+  const effects = [...existing, { target: statusName, values: ['true'] }];
+  await apiFetch(`/api/models/${S.currentModel}/def/operations/${opName}`, {
+    method: 'PUT', body: JSON.stringify({ effects })
+  });
+  await refreshModelDef();
+}
+
+// ── Object editor ─────────────────────────────────────────────────────────────
+function toggleOeSection(kind) {
+  if (S.oeOpen.has(kind)) {
+    S.oeOpen.delete(kind);
+  } else {
+    S.oeOpen.add(kind);
+  }
+  const list = document.getElementById(`oel-${kind}`);
+  const tog = document.getElementById(`oet-${kind}`);
+  if (list) list.classList.toggle('open', S.oeOpen.has(kind));
+  if (tog) tog.textContent = S.oeOpen.has(kind) ? '▾' : '▸';
+}
+
+// ── Object browser ────────────────────────────────────────────────────────────
+const OB_OPEN = new Set(['streams', 'operations']);
+
+function renderObjBrowser(def) {
+  const label = document.getElementById('obj-browser-label');
+  const browser = document.getElementById('obj-browser');
+  if (!def) {
+    if (label) label.style.display = 'none';
+    if (browser) browser.style.display = 'none';
+    return;
+  }
+  if (label) label.style.display = '';
+  if (browser) browser.style.display = 'block';
+
+  // Filter stream-owned statuses
+  const streamNames = new Set((def.streams || []).map(s => s.name));
+  const visibleStatuses = (def.statuses || []).filter(s => {
+    const dot = s.name.lastIndexOf('.');
+    return dot < 0 || !streamNames.has(s.name.slice(0, dot));
+  });
+
+  const sections = [
+    { key: 'streams',    label: 'Streams',    items: def.streams    || [] },
+    { key: 'statuses',   label: 'Statuses',   items: visibleStatuses },
+    { key: 'operations', label: 'Operations', items: def.operations || [] },
+    { key: 'goals',      label: 'Goals',      items: def.goals      || [] },
+    { key: 'tasks',      label: 'Tasks',      items: def.tasks      || [] },
+  ];
+
+  for (const sec of sections) {
+    const el = document.getElementById(`obs-${sec.key}`);
+    if (!el) continue;
+    const open = OB_OPEN.has(sec.key);
+    el.innerHTML = `
+      <div class="ob-header" onclick="toggleObSection('${sec.key}')">
+        <span class="ob-toggle">${open ? '▾' : '▸'}</span>
+        <span>${sec.label}</span>
+        <span class="ob-count">${sec.items.length}</span>
+        <button class="ob-add" onclick="event.stopPropagation();openNewForm('${sec.key}')" title="Add">+</button>
+      </div>
+      <div class="ob-list${open ? ' open' : ''}" id="obl-${sec.key}">
+        ${sec.items.map(item => {
+          const name = item.name;
+          const isSel = S.oeSelected[sec.key] === name;
+          return `<div class="ob-item${isSel ? ' active' : ''}" onclick="selectObjBrowser('${sec.key}','${escHtml(name)}')">${escHtml(name)}</div>`;
+        }).join('')}
+      </div>`;
+  }
+}
+
+function toggleObSection(key) {
+  if (OB_OPEN.has(key)) OB_OPEN.delete(key); else OB_OPEN.add(key);
+  const list = document.getElementById(`obl-${key}`);
+  const tog = document.querySelector(`#obs-${key} .ob-toggle`);
+  if (list) list.classList.toggle('open', OB_OPEN.has(key));
+  if (tog) tog.textContent = OB_OPEN.has(key) ? '▾' : '▸';
+}
+
+function selectObjBrowser(kind, name) {
+  S.oeSelected[kind] = name;
+  S.canvasEditorKind = kind;
+  S.canvasEditorName = name;
+  // Open and focus canvas editor on this item
+  if (!S.canvasEditorOpen) toggleCanvasEditor();
+  // Update title
+  const titleEl = document.getElementById('canvas-editor-title');
+  if (titleEl) titleEl.textContent = kind.slice(0, -1).toUpperCase();
+  // Show only this item's form
+  showSingleItemEditor(kind, name);
+  // Refresh browser highlight
+  renderObjBrowser(S.modelDef);
+}
+
+function showSingleItemEditor(kind, name) {
+  const body = document.getElementById('canvas-editor-body');
+  if (!body || !S.modelDef) return;
+  const def = S.modelDef;
+  let html = '';
+  if (kind === 'streams') {
+    const s = def.streams.find(x => x.name === name);
+    if (s) html = streamForm(s);
+  } else if (kind === 'statuses') {
+    const s = def.statuses.find(x => x.name === name);
+    if (s) html = statusForm(s);
+  } else if (kind === 'operations') {
+    const op = def.operations.find(x => x.name === name);
+    if (op) html = operationForm(op, def);
+  } else if (kind === 'goals') {
+    const g = def.goals.find(x => x.name === name);
+    if (g) html = goalForm(g);
+  } else if (kind === 'tasks') {
+    const t = def.tasks.find(x => x.name === name);
+    if (t) html = taskForm(t, def);
+  }
+  // Wrap with delete button and kind-specific save
+  body.innerHTML = `<div style="padding:10px 12px 4px;display:flex;align-items:center;justify-content:space-between">
+    <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">${kind.slice(0,-1)}</span>
+    <button class="oe-del" style="opacity:1;font-size:11px" onclick="deleteOeItem('${kind}','${name}')">✕ Delete</button>
+  </div>
+  <div style="padding:0 12px 12px">${html}</div>`;
+}
+
+// ── Draggable canvas editor ───────────────────────────────────────────────────
+(function initDraggableEditor() {
+  document.addEventListener('DOMContentLoaded', () => {
+    const panel = document.getElementById('canvas-editor');
+    const head = document.getElementById('canvas-editor-head');
+    if (!panel || !head) return;
+    let dragging = false, ox = 0, oy = 0;
+    head.addEventListener('mousedown', e => {
+      if (e.target.tagName === 'BUTTON') return;
+      dragging = true;
+      const r = panel.getBoundingClientRect();
+      ox = e.clientX - r.left;
+      oy = e.clientY - r.top;
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const wrap = document.getElementById('cy-wrap');
+      const wr = wrap ? wrap.getBoundingClientRect() : { left: 0, top: 0 };
+      panel.style.left = `${Math.max(0, e.clientX - wr.left - ox)}px`;
+      panel.style.top = `${Math.max(0, e.clientY - wr.top - oy)}px`;
+    });
+    document.addEventListener('mouseup', () => { dragging = false; });
+  });
+})();
+
+function toggleCanvasEditor() {
+  S.canvasEditorOpen = !S.canvasEditorOpen;
+  const panel = document.getElementById('canvas-editor');
+  const btn = document.getElementById('btn-toggle-editor');
+  if (panel) panel.classList.toggle('open', S.canvasEditorOpen);
+  if (btn) btn.classList.toggle('active', S.canvasEditorOpen);
+}
+
+function renderObjEditor(def) {
+  if (!def) { ['streams','statuses','operations','goals','tasks'].forEach(k => { const el = document.getElementById(`oel-${k}`); if (el) el.innerHTML = ''; }); return; }
+  updateAutocompletes(def);
+  renderOeStreams(def);
+  renderOeStatuses(def);
+  renderOeOperations(def);
+  renderOeGoals(def);
+  renderOeTasks(def);
+}
+
+function oeItem(kind, name, subtitle, onClickFn, onDelFn) {
+  const sel = S.oeSelected[kind] === name ? ' oe-selected' : '';
+  return `<div class="oe-item">
+    <div class="oe-row${sel}" onclick="${onClickFn}">
+      <span class="oe-item-name" title="${escHtml(name)}">${escHtml(name)}</span>
+      ${subtitle ? `<span class="oe-item-sub">${escHtml(subtitle)}</span>` : ''}
+      <button class="oe-del" title="Delete" onclick="event.stopPropagation();${onDelFn}">✕</button>
+    </div>
+  </div>`;
+}
+
+// ── Streams ──
+function renderOeStreams(def) {
+  const el = document.getElementById('oel-streams');
+  if (!el) return;
+  const html = (def.streams || []).map(s => {
+    const sub = typeof s.ty === 'string' ? s.ty : JSON.stringify(s.ty);
+    return oeItem('streams', s.name, sub, `selectOeItem('streams','${s.name}')`, `deleteOeItem('streams','${s.name}')`)
+      + `<div class="oe-form${S.oeSelected.streams === s.name ? ' open' : ''}" id="oef-streams-${cssId(s.name)}">${streamForm(s)}</div>`;
+  }).join('');
+  el.innerHTML = html;
+}
+
+function streamForm(s) {
+  const tyStr = typeof s.ty === 'string' ? s.ty : (s.ty?.Optional ? fmt_ty_str(s.ty.Optional) + '?' : JSON.stringify(s.ty));
+  return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-s-name-${cssId(s.name)}" value="${escHtml(s.name)}"></div>
+    <div class="oe-field"><div class="oe-label">Type</div><input class="oe-input" id="oef-s-ty-${cssId(s.name)}" value="${escHtml(tyStr)}" placeholder="Float, Int, Bool, Float?, ..."></div>
+    <div class="oe-field"><div class="oe-label">Expression</div><input class="oe-input" id="oef-s-expr-${cssId(s.name)}" value="${escHtml(s.expr || '')}" placeholder="raw_temp |> distinct()"></div>
+    <button class="oe-save" onclick="saveStream('${s.name}')">Save</button>`;
+}
+
+async function saveStream(orig) {
+  const id = cssId(orig);
+  const name = document.getElementById(`oef-s-name-${id}`)?.value?.trim() || orig;
+  const tyRaw = document.getElementById(`oef-s-ty-${id}`)?.value?.trim() || 'Float';
+  const expr = document.getElementById(`oef-s-expr-${id}`)?.value?.trim() || null;
+  const ty = parseTypeStr(tyRaw);
+  if (name !== orig) {
+    // Use atomic backend rename (cascades to owned statuses and operations)
+    await apiFetch(`/api/models/${S.currentModel}/def/streams/${encodeURIComponent(orig)}/rename`, {
+      method: 'POST',
+      body: JSON.stringify({ new_name: name })
+    });
+    // Also update type/expr on the renamed stream
+    await apiFetch(`/api/models/${S.currentModel}/def/streams/${encodeURIComponent(name)}`, {
+      method: 'PUT', body: JSON.stringify({ ty, expr: expr || null })
+    });
+
+    S.oeSelected.streams = name;
+    // Remap node positions and expand/detach state to new name
+    const oldId = `stream_${cssId(orig)}`;
+    const newId = `stream_${cssId(name)}`;
+    if (S.nodePositions[oldId]) {
+      S.nodePositions[newId] = S.nodePositions[oldId];
+      delete S.nodePositions[oldId];
+    }
+    [`stoggle_${cssId(orig)}`, `spanel_${cssId(orig)}`].forEach(oid => {
+      const nid = oid.replace(cssId(orig), cssId(name));
+      if (S.nodePositions[oid]) { S.nodePositions[nid] = S.nodePositions[oid]; delete S.nodePositions[oid]; }
+    });
+    if (S.streamStatusExpanded.has(orig)) { S.streamStatusExpanded.delete(orig); S.streamStatusExpanded.add(name); }
+    for (const stName of [...S.detachedStatuses]) {
+      if (stName.startsWith(orig + '.')) {
+        const newStName = name + stName.slice(orig.length);
+        S.detachedStatuses.delete(stName);
+        S.detachedStatuses.add(newStName);
+        if (S.detachedPositions.has(stName)) {
+          S.detachedPositions.set(newStName, S.detachedPositions.get(stName));
+          S.detachedPositions.delete(stName);
+        }
+        const oldSId = `status_${cssId(stName)}`;
+        const newSId = `status_${cssId(newStName)}`;
+        if (S.nodePositions[oldSId]) { S.nodePositions[newSId] = S.nodePositions[oldSId]; delete S.nodePositions[oldSId]; }
+      }
+    }
+  } else {
+    await apiFetch(`/api/models/${S.currentModel}/def/streams/${encodeURIComponent(name)}`, {
+      method: 'PUT', body: JSON.stringify({ ty, expr: expr || null })
+    });
+  }
+  await refreshModelDef();
+}
+
+// ── Statuses ──
+function renderOeStatuses(def) {
+  const el = document.getElementById('oel-statuses');
+  if (!el) return;
+  const streamNames = new Set((def.streams || []).map(s => s.name));
+  const visible = (def.statuses || []).filter(s => {
+    for (const sn of streamNames) { if (s.name === `${sn}.ready` || s.name === `${sn}.null`) return false; }
+    return true;
+  });
+  const html = visible.map(s => {
+    const sub = s.ty === 'Bool' ? 'Bool' : (s.ty?.Enum ? `enum` : JSON.stringify(s.ty));
+    return oeItem('statuses', s.name, sub, `selectOeItem('statuses','${s.name}')`, `deleteOeItem('statuses','${s.name}')`)
+      + `<div class="oe-form${S.oeSelected.statuses === s.name ? ' open' : ''}" id="oef-statuses-${cssId(s.name)}">${statusForm(s)}</div>`;
+  }).join('');
+  el.innerHTML = html;
+}
+
+function statusForm(s) {
+  const isBool = s.ty === 'Bool';
+  const isEnum = s.ty?.Enum;
+  const tyStr = isBool ? 'Bool' : (isEnum ? `enum(${s.ty.Enum.join(', ')})` : JSON.stringify(s.ty));
+  const defVal = s.default || '';
+  return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-st-name-${cssId(s.name)}" value="${escHtml(s.name)}"></div>
+    <div class="oe-field"><div class="oe-label">Type</div><input class="oe-input" id="oef-st-ty-${cssId(s.name)}" value="${escHtml(tyStr)}" placeholder="Bool or enum(v1, v2)"></div>
+    <div class="oe-field"><div class="oe-label">Default</div><input class="oe-input" id="oef-st-def-${cssId(s.name)}" value="${escHtml(defVal)}" placeholder="true / false / variant"></div>
+    <button class="oe-save" onclick="saveStatus('${s.name}')">Save</button>`;
+}
+
+async function saveStatus(orig) {
+  const id = cssId(orig);
+  const name = document.getElementById(`oef-st-name-${id}`)?.value?.trim() || orig;
+  const tyRaw = document.getElementById(`oef-st-ty-${id}`)?.value?.trim() || 'Bool';
+  const defRaw = document.getElementById(`oef-st-def-${id}`)?.value?.trim();
+  const ty = parseStatusTypeStr(tyRaw);
+  const defVal = defRaw || null;
+  if (name !== orig) {
+    await apiFetch(`/api/models/${S.currentModel}/def/statuses/${orig}`, { method: 'DELETE' });
+    await apiFetch(`/api/models/${S.currentModel}/def/statuses`, { method: 'POST', body: JSON.stringify({ name, ty, default: [defVal] }) });
+    S.oeSelected.statuses = name;
+  } else {
+    await apiFetch(`/api/models/${S.currentModel}/def/statuses/${name}`, { method: 'PUT', body: JSON.stringify({ ty, default: [defVal] }) });
+  }
+  await refreshModelDef();
+}
+
+// ── Operations ──
+function renderOeOperations(def) {
+  const el = document.getElementById('oel-operations');
+  if (!el) return;
+  const html = (def.operations || []).map(op => {
+    const sub = `in:${op.inputs.length} out:${op.outputs.length}`;
+    return oeItem('operations', op.name, sub, `selectOeItem('operations','${op.name}')`, `deleteOeItem('operations','${op.name}')`)
+      + `<div class="oe-form${S.oeSelected.operations === op.name ? ' open' : ''}" id="oef-operations-${cssId(op.name)}">${operationForm(op, def)}</div>`;
+  }).join('');
+  el.innerHTML = html;
+}
+
+function operationForm(op, def) {
+  const inChips = (op.inputs || []).map(s => chipHtml('in', op.name, s)).join('');
+  const outChips = (op.outputs || []).map(s => chipHtml('out', op.name, s)).join('');
+  const soChips = (op.status_outputs || []).map(s => `<span class="oe-chip" style="border-color:var(--purple);color:var(--purple)">&amp;${escHtml(s)}</span>`).join('');
+  const effRows = (op.effects || []).map((e,i) => effectRow(op.name, i, e)).join('');
+  const condStr = op.condition ? condToStr(op.condition) : '';
+  const codeBackend = extractCodeBackend(op.code);
+  const codeBody = extractCodeBody(op.code);
+  return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-op-name-${cssId(op.name)}" value="${escHtml(op.name)}"></div>
+    <div class="oe-field"><div class="oe-label">Inputs <button class="oe-add" onclick="toggleAddRow('op-inadd-${cssId(op.name)}')">+</button></div>
+      <div class="oe-chips" id="oef-op-inputs-${cssId(op.name)}">${inChips}</div>
+      <div class="oe-chip-add" id="op-inadd-${cssId(op.name)}" style="display:none"><input class="oe-chip-input" id="oef-op-inadd-${cssId(op.name)}" placeholder="stream name" list="ac-streams"><button class="oe-add" onclick="addOpInputChip('${op.name}')">Add</button></div></div>
+    <div class="oe-field"><div class="oe-label">Outputs <button class="oe-add" onclick="toggleAddRow('op-outadd-${cssId(op.name)}')">+</button></div>
+      <div class="oe-chips" id="oef-op-outputs-${cssId(op.name)}">${outChips}</div>
+      <div class="oe-chip-add" id="op-outadd-${cssId(op.name)}" style="display:none"><input class="oe-chip-input" id="oef-op-outadd-${cssId(op.name)}" placeholder="stream name" list="ac-streams"><button class="oe-add" onclick="addOpOutputChip('${op.name}')">Add</button></div></div>
+    ${soChips ? `<div class="oe-field"><div class="oe-label" style="color:var(--purple)">&amp; Status outputs</div><div class="oe-chips">${soChips}</div></div>` : ''}
+    <div class="oe-field"><div class="oe-label">When (condition)${condStr ? ` <button type="button" class="oe-add" onclick="clearCondition('${op.name}')" title="Remove condition">✕ clear</button>` : ''}</div><input class="oe-input" id="oef-op-cond-${cssId(op.name)}" value="${escHtml(condStr)}" placeholder="status == true" list="ac-statuses"></div>
+    <div class="oe-field"><div class="oe-label">Effects</div><div id="oef-op-effects-${cssId(op.name)}">${effRows}</div>
+      <button type="button" class="oe-add" style="margin-top:3px" onclick="addEffectRow('${op.name}')">+ effect</button></div>
+    <div class="oe-field"><div class="oe-label">Code backend</div><input class="oe-input" id="oef-op-backend-${cssId(op.name)}" value="${escHtml(codeBackend)}" placeholder="python"></div>
+    <div class="oe-field"><div class="oe-label">Code body</div><textarea class="oe-textarea" id="oef-op-code-${cssId(op.name)}">${escHtml(codeBody)}</textarea></div>
+    <button class="oe-save" onclick="saveOperation('${op.name}')">Save</button>`;
+}
+
+function chipHtml(dir, opName, streamName) {
+  return `<span class="oe-chip">${escHtml(streamName)}<button class="oe-chip-del" onclick="removeChip('${dir}','${opName}','${streamName}')">✕</button></span>`;
+}
+
+function effectRow(opName, idx, eff) {
+  const tgt = Array.isArray(eff.target) ? eff.target.join('.') : (eff.target || '');
+  const val = eff.values?.length ? eff.values[0] : 'true';
+  return `<div class="oe-chip" style="margin-bottom:3px">
+    <input class="oe-chip-input" style="width:80px" value="${escHtml(tgt)}" list="ac-statuses" id="oef-op-efft-${cssId(opName)}-${idx}">→
+    <input class="oe-chip-input" style="width:40px" value="${escHtml(val)}" id="oef-op-effv-${cssId(opName)}-${idx}">
+    <button class="oe-chip-del" onclick="removeEffectRow('${opName}',${idx})">✕</button>
+  </div>`;
+}
+
+function extractCodeBackend(code) {
+  if (!code) return '';
+  if (typeof code === 'string') {
+    const m = code.match(/^([a-zA-Z_]+)\s*@/);
+    return m ? m[1] : code;
+  }
+  return '';
+}
+
+function extractCodeBody(code) {
+  if (!code) return '';
+  if (typeof code === 'string') {
+    const m = code.match(/@\s*\{:([\s\S]*?):\}/);
+    return m ? m[1].trim() : '';
+  }
+  return '';
+}
+
+function addOpInputChip(opName) {
+  const input = document.getElementById(`oef-op-inadd-${cssId(opName)}`);
+  const val = input?.value?.trim();
+  if (!val) return;
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  const inputs = [...new Set([...(op.inputs || []), val])];
+  const container = document.getElementById(`oef-op-inputs-${cssId(opName)}`);
+  if (container) { container.insertAdjacentHTML('beforeend', chipHtml('in', opName, val)); }
+  if (input) input.value = '';
+  // Update in-memory immediately for subsequent saves
+  if (op) op.inputs = inputs;
+}
+
+function addOpOutputChip(opName) {
+  const input = document.getElementById(`oef-op-outadd-${cssId(opName)}`);
+  const val = input?.value?.trim();
+  if (!val) return;
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  const outputs = [...new Set([...(op.outputs || []), val])];
+  const container = document.getElementById(`oef-op-outputs-${cssId(opName)}`);
+  if (container) { container.insertAdjacentHTML('beforeend', chipHtml('out', opName, val)); }
+  if (input) input.value = '';
+  if (op) op.outputs = outputs;
+}
+
+function removeChip(dir, opName, streamName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  if (dir === 'in') {
+    op.inputs = (op.inputs || []).filter(s => s !== streamName);
+    const cont = document.getElementById(`oef-op-inputs-${cssId(opName)}`);
+    if (cont) cont.innerHTML = op.inputs.map(s => chipHtml('in', opName, s)).join('');
+  } else {
+    op.outputs = (op.outputs || []).filter(s => s !== streamName);
+    const cont = document.getElementById(`oef-op-outputs-${cssId(opName)}`);
+    if (cont) cont.innerHTML = op.outputs.map(s => chipHtml('out', opName, s)).join('');
+  }
+}
+
+function addEffectRow(opName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  if (!op.effects) op.effects = [];
+  op.effects.push({ target: '', values: ['true'] });
+  const effDiv = document.getElementById(`oef-op-effects-${cssId(opName)}`);
+  if (effDiv) effDiv.innerHTML = op.effects.map((e, i) => effectRow(opName, i, e)).join('');
+}
+
+function removeEffectRow(opName, idx) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op || !op.effects) return;
+  op.effects.splice(idx, 1);
+  const effDiv = document.getElementById(`oef-op-effects-${cssId(opName)}`);
+  if (effDiv) effDiv.innerHTML = op.effects.map((e, i) => effectRow(opName, i, e)).join('');
+}
+
+function toggleAddRow(id) {
+  const el = document.getElementById(id);
+  if (el) el.style.display = el.style.display === 'none' ? 'flex' : 'none';
+}
+
+async function clearCondition(opName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return;
+  await apiFetch(`/api/models/${S.currentModel}/def/operations/${encodeURIComponent(opName)}`, {
+    method: 'PUT', body: JSON.stringify({ condition: null })
+  });
+  await refreshModelDef();
+}
+
+function readOpEffectsFromForm(opName) {
+  const op = S.modelDef?.operations?.find(o => o.name === opName);
+  if (!op) return [];
+  return (op.effects || []).map((_, i) => {
+    const t = document.getElementById(`oef-op-efft-${cssId(opName)}-${i}`)?.value?.trim() || '';
+    const v = document.getElementById(`oef-op-effv-${cssId(opName)}-${i}`)?.value?.trim() || 'true';
+    return t ? { target: t, values: [v] } : null;
+  }).filter(Boolean);
+}
+
+function parseSimpleCond(s) {
+  if (!s || !s.trim()) return null;
+  const m = s.trim().match(/^(\S+)\s*(==|!=|>|<|>=|<=)\s*(.+)$/);
+  if (!m) return null;
+  return { cmp: { lhs: m[1], op: m[2], rhs: m[3].trim() } };
+}
+
+async function saveOperation(orig) {
+  const id = cssId(orig);
+  const name = document.getElementById(`oef-op-name-${id}`)?.value?.trim() || orig;
+  const op = S.modelDef?.operations?.find(o => o.name === orig);
+  if (!op) return;
+  const inputs = op.inputs || [];
+  const outputs = op.outputs || [];
+  const status_outputs = op.status_outputs || [];
+  const condStr = document.getElementById(`oef-op-cond-${id}`)?.value?.trim() || '';
+  const condition = parseSimpleCond(condStr);
+  const effects = readOpEffectsFromForm(orig);
+  const backend = document.getElementById(`oef-op-backend-${id}`)?.value?.trim() || '';
+  const codeBody = document.getElementById(`oef-op-code-${id}`)?.value || '';
+  const code = backend && codeBody ? { backend, code: codeBody } : null;
+
+  const body = { inputs, outputs, status_outputs, condition: condition || null, effects, code };
+
+  if (name !== orig) {
+    await apiFetch(`/api/models/${S.currentModel}/def/operations/${orig}`, { method: 'DELETE' });
+    await apiFetch(`/api/models/${S.currentModel}/def/operations`, { method: 'POST', body: JSON.stringify({ name, ...body }) });
+    S.oeSelected.operations = name;
+  } else {
+    await apiFetch(`/api/models/${S.currentModel}/def/operations/${name}`, { method: 'PUT', body: JSON.stringify(body) });
+  }
+  await refreshModelDef();
+}
+
+// ── Goals ──
+function renderOeGoals(def) {
+  const el = document.getElementById('oel-goals');
+  if (!el) return;
+  el.innerHTML = (def.goals || []).map(g => {
+    const sub = g.constraints?.length ? g.constraints.map(condToStr).join(' && ') : '';
+    return oeItem('goals', g.name, '', `selectOeItem('goals','${g.name}')`, `deleteOeItem('goals','${g.name}')`)
+      + `<div class="oe-form${S.oeSelected.goals === g.name ? ' open' : ''}" id="oef-goals-${cssId(g.name)}">${goalForm(g)}</div>`;
+  }).join('');
+}
+
+function goalForm(g) {
+  const cs = (g.constraints || []).map(condToStr).join('\n');
+  return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-g-name-${cssId(g.name)}" value="${escHtml(g.name)}"></div>
+    <div class="oe-field"><div class="oe-label">Constraints (one per line)</div><textarea class="oe-textarea" id="oef-g-cstr-${cssId(g.name)}">${escHtml(cs)}</textarea></div>
+    <button class="oe-save" onclick="saveGoal('${g.name}')">Save</button>`;
+}
+
+async function saveGoal(orig) {
+  const id = cssId(orig);
+  const name = document.getElementById(`oef-g-name-${id}`)?.value?.trim() || orig;
+  const csText = document.getElementById(`oef-g-cstr-${id}`)?.value || '';
+  const constraints = csText.split('\n').map(l => parseSimpleCond(l.trim())).filter(Boolean);
+  if (name !== orig) {
+    await apiFetch(`/api/models/${S.currentModel}/def/goals/${orig}`, { method: 'DELETE' });
+    await apiFetch(`/api/models/${S.currentModel}/def/goals`, { method: 'POST', body: JSON.stringify({ name, constraints }) });
+    S.oeSelected.goals = name;
+  } else {
+    await apiFetch(`/api/models/${S.currentModel}/def/goals/${name}`, { method: 'PUT', body: JSON.stringify({ constraints }) });
+  }
+  await refreshModelDef();
+}
+
+// ── Tasks ──
+function renderOeTasks(def) {
+  const el = document.getElementById('oel-tasks');
+  if (!el) return;
+  el.innerHTML = (def.tasks || []).map(t => {
+    const sub = `procs:${t.processes.length}`;
+    return oeItem('tasks', t.name, sub, `selectOeItem('tasks','${t.name}')`, `deleteOeItem('tasks','${t.name}')`)
+      + `<div class="oe-form${S.oeSelected.tasks === t.name ? ' open' : ''}" id="oef-tasks-${cssId(t.name)}">${taskForm(t, def)}</div>`;
+  }).join('');
+}
+
+function taskForm(t, def) {
+  const procChips = (t.processes || []).map(p => `<span class="oe-chip">${escHtml(p)}<button class="oe-chip-del" onclick="removeTaskProc('${t.name}','${p}')">✕</button></span>`).join('');
+  const goalChips = (t.goals || []).map(g => `<span class="oe-chip">${escHtml(g)}<button class="oe-chip-del" onclick="removeTaskGoal('${t.name}','${g}')">✕</button></span>`).join('');
+  const procOpts = (def.processes || []).map(p => `<option value="${p}">`).join('');
+  const goalOpts = (def.goals || []).map(g => `<option value="${g.name}">`).join('');
+  return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-t-name-${cssId(t.name)}" value="${escHtml(t.name)}"></div>
+    <div class="oe-field"><div class="oe-label">Processes</div>
+      <div class="oe-chips" id="oef-t-procs-${cssId(t.name)}">${procChips}</div>
+      <datalist id="dl-procs-${cssId(t.name)}">${procOpts}</datalist>
+      <div class="oe-chip-add"><input class="oe-chip-input" id="oef-t-procadd-${cssId(t.name)}" placeholder="process" list="dl-procs-${cssId(t.name)}"><button class="oe-add" onclick="addTaskProc('${t.name}')">+</button></div></div>
+    <div class="oe-field"><div class="oe-label">Goals</div>
+      <div class="oe-chips" id="oef-t-goals-${cssId(t.name)}">${goalChips}</div>
+      <datalist id="dl-goals-${cssId(t.name)}">${goalOpts}</datalist>
+      <div class="oe-chip-add"><input class="oe-chip-input" id="oef-t-goaladd-${cssId(t.name)}" placeholder="goal" list="dl-goals-${cssId(t.name)}"><button class="oe-add" onclick="addTaskGoal('${t.name}')">+</button></div></div>
+    <button class="oe-save" onclick="saveTask('${t.name}')">Save</button>`;
+}
+
+function removeTaskProc(tName, p) {
+  const t = S.modelDef?.tasks?.find(x => x.name === tName);
+  if (t) t.processes = t.processes.filter(x => x !== p);
+  renderOeTasks(S.modelDef);
+  selectOeItem('tasks', tName);
+}
+
+function removeTaskGoal(tName, g) {
+  const t = S.modelDef?.tasks?.find(x => x.name === tName);
+  if (t) t.goals = t.goals.filter(x => x !== g);
+  renderOeTasks(S.modelDef);
+  selectOeItem('tasks', tName);
+}
+
+function addTaskProc(tName) {
+  const input = document.getElementById(`oef-t-procadd-${cssId(tName)}`);
+  const val = input?.value?.trim();
+  if (!val) return;
+  const t = S.modelDef?.tasks?.find(x => x.name === tName);
+  if (t && !t.processes.includes(val)) {
+    t.processes = [...t.processes, val];
+    const c = document.getElementById(`oef-t-procs-${cssId(tName)}`);
+    if (c) c.insertAdjacentHTML('beforeend', `<span class="oe-chip">${escHtml(val)}<button class="oe-chip-del" onclick="removeTaskProc('${tName}','${val}')">✕</button></span>`);
+    if (input) input.value = '';
+  }
+}
+
+function addTaskGoal(tName) {
+  const input = document.getElementById(`oef-t-goaladd-${cssId(tName)}`);
+  const val = input?.value?.trim();
+  if (!val) return;
+  const t = S.modelDef?.tasks?.find(x => x.name === tName);
+  if (t && !t.goals.includes(val)) {
+    t.goals = [...t.goals, val];
+    const c = document.getElementById(`oef-t-goals-${cssId(tName)}`);
+    if (c) c.insertAdjacentHTML('beforeend', `<span class="oe-chip">${escHtml(val)}<button class="oe-chip-del" onclick="removeTaskGoal('${tName}','${val}')">✕</button></span>`);
+    if (input) input.value = '';
+  }
+}
+
+async function saveTask(orig) {
+  const id = cssId(orig);
+  const name = document.getElementById(`oef-t-name-${id}`)?.value?.trim() || orig;
+  const t = S.modelDef?.tasks?.find(x => x.name === orig);
+  if (!t) return;
+  if (name !== orig) {
+    await apiFetch(`/api/models/${S.currentModel}/def/tasks/${orig}`, { method: 'DELETE' });
+    await apiFetch(`/api/models/${S.currentModel}/def/tasks`, { method: 'POST', body: JSON.stringify({ name, processes: t.processes, goals: t.goals }) });
+    S.oeSelected.tasks = name;
+  } else {
+    await apiFetch(`/api/models/${S.currentModel}/def/tasks/${name}`, { method: 'PUT', body: JSON.stringify({ processes: t.processes, goals: t.goals }) });
+  }
+  await refreshModelDef();
+}
+
+// ── Object editor helpers ─────────────────────────────────────────────────────
+function selectOeItem(kind, name) {
+  S.oeSelected[kind] = S.oeSelected[kind] === name ? null : name;
+  if (S.oeOpen.has(kind) === false) toggleOeSection(kind);
+  renderObjEditor(S.modelDef);
+}
+
+async function deleteOeItem(kind, name) {
+  if (!confirm(`Delete ${kind.slice(0,-1)} "${name}"?`)) return;
+  await apiFetch(`/api/models/${S.currentModel}/def/${kind}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  if (S.oeSelected[kind] === name) {
+    S.oeSelected[kind] = null;
+    S.canvasEditorKind = null;
+    S.canvasEditorName = null;
+    // Close canvas editor body — nothing selected
+    if (S.canvasEditorOpen) {
+      const body = document.getElementById('canvas-editor-body');
+      const titleEl = document.getElementById('canvas-editor-title');
+      if (body) body.innerHTML = '<div style="padding:16px;color:var(--muted);font-size:11px">Select an object to edit.</div>';
+      if (titleEl) titleEl.textContent = '';
+    }
+  }
+  await refreshModelDef();
+}
+
+// ── "New" forms for each type ──────────────────────────────────────────────────
+function openNewForm(kind) {
+  // Always show in canvas editor body
+  if (!S.canvasEditorOpen) toggleCanvasEditor();
+  const titleEl = document.getElementById('canvas-editor-title');
+  if (titleEl) titleEl.textContent = 'NEW ' + kind.slice(0,-1).toUpperCase();
+  // Clear active selection so refreshCanvasEditor won't overwrite
+  for (const k of ['streams','statuses','operations','goals','tasks']) S.oeSelected[k] = null;
+  S.canvasEditorKind = null;
+  S.canvasEditorName = null;
+  const body = document.getElementById('canvas-editor-body');
+  if (!body) return;
+  const forms = {
+    streams: `<div style="padding:12px">
+      <div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oenf-s-name" placeholder="my_stream"></div>
+      <div class="oe-field"><div class="oe-label">Type</div><input class="oe-input" id="oenf-s-ty" value="Float" placeholder="Float, Int, Bool, Float?..."></div>
+      <div style="padding-top:4px"><button class="oe-save" onclick="createStream()">Create</button></div></div>`,
+    statuses: `<div style="padding:12px">
+      <div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oenf-st-name" placeholder="my_status"></div>
+      <div class="oe-field"><div class="oe-label">Type</div><input class="oe-input" id="oenf-st-ty" value="Bool" placeholder="Bool or enum(v1,v2)"></div>
+      <div style="padding-top:4px"><button class="oe-save" onclick="createStatus()">Create</button></div></div>`,
+    operations: `<div style="padding:12px">
+      <div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oenf-op-name" placeholder="my_operation"></div>
+      <div style="padding-top:4px"><button class="oe-save" onclick="createOperation()">Create</button></div></div>`,
+    goals: `<div style="padding:12px">
+      <div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oenf-g-name" placeholder="my_goal"></div>
+      <div style="padding-top:4px"><button class="oe-save" onclick="createGoal()">Create</button></div></div>`,
+    tasks: `<div style="padding:12px">
+      <div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oenf-t-name" placeholder="my_task"></div>
+      <div style="padding-top:4px"><button class="oe-save" onclick="createTask()">Create</button></div></div>`,
+  };
+  body.innerHTML = forms[kind] || '';
+}
+
+async function createStream() {
+  const name = document.getElementById('oenf-s-name')?.value?.trim();
+  if (!name) return;
+  const tyRaw = document.getElementById('oenf-s-ty')?.value?.trim() || 'Float';
+  const ty = parseTypeStr(tyRaw);
+  await apiFetch(`/api/models/${S.currentModel}/def/streams`, { method: 'POST', body: JSON.stringify({ name, ty }) });
+  S.oeSelected.streams = name;
+  await refreshModelDef();
+}
+
+async function createStatus() {
+  const name = document.getElementById('oenf-st-name')?.value?.trim();
+  if (!name) return;
+  const tyRaw = document.getElementById('oenf-st-ty')?.value?.trim() || 'Bool';
+  const ty = parseStatusTypeStr(tyRaw);
+  await apiFetch(`/api/models/${S.currentModel}/def/statuses`, { method: 'POST', body: JSON.stringify({ name, ty }) });
+  S.oeSelected.statuses = name;
+  await refreshModelDef();
+}
+
+async function createOperation() {
+  const name = document.getElementById('oenf-op-name')?.value?.trim();
+  if (!name) return;
+  await apiFetch(`/api/models/${S.currentModel}/def/operations`, { method: 'POST', body: JSON.stringify({ name, inputs: [], outputs: [] }) });
+  S.oeSelected.operations = name;
+  await refreshModelDef();
+}
+
+async function createGoal() {
+  const name = document.getElementById('oenf-g-name')?.value?.trim();
+  if (!name) return;
+  await apiFetch(`/api/models/${S.currentModel}/def/goals`, { method: 'POST', body: JSON.stringify({ name, constraints: [] }) });
+  S.oeSelected.goals = name;
+  await refreshModelDef();
+}
+
+async function createTask() {
+  const name = document.getElementById('oenf-t-name')?.value?.trim();
+  if (!name) return;
+  await apiFetch(`/api/models/${S.currentModel}/def/tasks`, { method: 'POST', body: JSON.stringify({ name, processes: [], goals: [] }) });
+  S.oeSelected.tasks = name;
+  await refreshModelDef();
+}
+
+// ── Type parsing helpers ───────────────────────────────────────────────────────
+function parseTypeStr(s) {
+  s = s.trim();
+  if (s.endsWith('?')) return { Optional: parseTypeStr(s.slice(0, -1)) };
+  if (s.startsWith('enum(') && s.endsWith(')')) {
+    const vs = s.slice(5, -1).split(',').map(v => v.trim()).filter(Boolean);
+    return { Enum: vs };
+  }
+  if (s.startsWith('{') && s.endsWith('}')) {
+    try {
+      const fields = s.slice(1, -1).split(',').map(f => {
+        const [n, t] = f.split(':').map(x => x.trim());
+        return { name: n, ty: parseTypeStr(t || 'Float') };
+      });
+      return { Record: fields };
+    } catch { return s; }
+  }
+  if (s.startsWith('[') && s.endsWith(']')) return { List: parseTypeStr(s.slice(1, -1)) };
+  return s; // Int, Float, Bool, String, Bytes, or named
+}
+
+function parseStatusTypeStr(s) {
+  s = s.trim();
+  if (s.toLowerCase() === 'bool') return 'Bool';
+  if (s.startsWith('enum(') && s.endsWith(')')) {
+    const vs = s.slice(5, -1).split(',').map(v => v.trim()).filter(Boolean);
+    return { Enum: vs };
+  }
+  return 'Bool';
+}
+
+function fmt_ty_str(ty) {
+  if (typeof ty === 'string') return ty;
+  if (ty?.Optional) return fmt_ty_str(ty.Optional) + '?';
+  if (ty?.Enum) return `enum(${ty.Enum.join(', ')})`;
+  if (ty?.List) return `[${fmt_ty_str(ty.List)}]`;
+  if (ty?.Record) return `{${ty.Record.map(f => `${f.name}: ${fmt_ty_str(f.ty)}`).join(', ')}}`;
+  return JSON.stringify(ty);
+}
+
+// ── Autocomplete datalists ─────────────────────────────────────────────────────
+function updateAutocompletes(def) {
+  if (!def) return;
+  const streamNames = (def.streams || []).map(s => s.name);
+  const statusNames = (def.statuses || []).map(s => s.name).filter(n => !n.includes('.ready') && !n.includes('.null'));
+
+  let sdl = document.getElementById('ac-streams');
+  if (!sdl) { sdl = document.createElement('datalist'); sdl.id = 'ac-streams'; document.body.appendChild(sdl); }
+  sdl.innerHTML = streamNames.map(n => `<option value="${n}">`).join('');
+
+  let stsdl = document.getElementById('ac-statuses');
+  if (!stsdl) { stsdl = document.createElement('datalist'); stsdl.id = 'ac-statuses'; document.body.appendChild(stsdl); }
+  stsdl.innerHTML = statusNames.map(n => `<option value="${n}">`).join('');
+}
+
+// ── Save / Save As ────────────────────────────────────────────────────────────
+function collectLayout() {
+  const positions = {}, views = {}, detachments = {};
+  if (!S.cy) return { positions, views, detachments };
+  S.cy.nodes('[kind="stream"],[kind="op"],[kind="status"]').forEach(n => {
+    const kind = n.data('kind');
+    const name = n.data('name');
+    if (!name) return;
+    const p = n.position();
+    positions[`${kind}:${name}`] = [Math.round(p.x), Math.round(p.y)];
+    if (S.opOutputExpanded.has(name) || S.streamStatusExpanded.has(name)) {
+      views[`${kind}:${name}`] = 'expanded';
+    }
+  });
+  for (const [k, pos] of S.detachedPositions.entries()) {
+    detachments[`status:${k}`] = [Math.round(pos.x), Math.round(pos.y)];
+  }
+  return { positions, views, detachments };
+}
+
+async function doSave(saveAs) {
+  if (!S.currentModel) return;
+  if (saveAs) {
+    if (window.showSaveFilePicker) {
+      try {
+        const layout = collectLayout();
+        const layoutStr = encodeURIComponent(JSON.stringify(layout));
+        const { source } = await apiFetch(`/api/models/${S.currentModel}/source?layout=${layoutStr}`);
+        const handle = await window.showSaveFilePicker({
+          suggestedName: `${S.currentModel}.asdf`,
+          types: [{ description: 'ASDF source', accept: { 'text/plain': ['.asdf'] } }],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(source);
+        await writable.close();
+        showToast('File saved');
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+        // fall through to path modal
+      }
+    }
+    openSaveAsModal();
+    return;
+  }
+  // Regular save: store layout, show confirm modal
+  S._pendingSave = { layout: collectLayout() };
+  document.getElementById('save-confirm-path').textContent = 'the original source file';
+  document.getElementById('save-confirm-modal').style.display = 'flex';
+}
+
+function openSaveAsModal() {
+  const modal = document.getElementById('save-as-modal');
+  if (modal) { modal.style.display = 'flex'; document.getElementById('save-as-path').value = ''; document.getElementById('save-as-path').focus(); }
+}
+
+async function confirmSave() {
+  document.getElementById('save-confirm-modal').style.display = 'none';
+  const { layout } = S._pendingSave || {};
+  S._pendingSave = null;
+  if (!layout || !S.currentModel) return;
+  try {
+    const res = await apiFetch(`/api/models/${S.currentModel}/source/save`, {
+      method: 'POST', body: JSON.stringify({ layout }),
+    });
+    showToast(`Saved: ${res.path}`);
+  } catch (e) {
+    // No known path — redirect to Save As
+    if (e.message?.includes('400') || e.message?.includes('no source file')) {
+      openSaveAsModal();
+    } else {
+      alert(`Save failed: ${e.message}`);
+    }
+  }
+}
+
+async function confirmSaveAs() {
+  const path = document.getElementById('save-as-path')?.value?.trim();
+  if (!path) return;
+  document.getElementById('save-as-modal').style.display = 'none';
+  const layout = collectLayout();
+  try {
+    const res = await apiFetch(`/api/models/${S.currentModel}/source/save`, {
+      method: 'POST', body: JSON.stringify({ layout, path }),
+    });
+    showToast(`Saved: ${res.path}`);
+  } catch (e) { alert(`Save failed: ${e.message}`); }
+}
+
+function showToast(msg) {
+  let t = document.getElementById('save-toast');
+  if (!t) { t = document.createElement('div'); t.id = 'save-toast'; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.className = 'save-toast show';
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove('show'), 3000);
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
   await loadModels();
@@ -1404,5 +2797,31 @@ async function init() {
 
 init();
 </script>
+
+<!-- ── Save confirm modal ── -->
+<div id="save-confirm-modal" style="display:none" class="modal-backdrop">
+  <div class="modal-box">
+    <h3>Save</h3>
+    <p>Overwrite <span class="modal-path" id="save-confirm-path"></span>?</p>
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('save-confirm-modal').style.display='none'">Cancel</button>
+      <button class="btn primary" onclick="confirmSave()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Save As modal (fallback when showSaveFilePicker unavailable) ── -->
+<div id="save-as-modal" style="display:none" class="modal-backdrop">
+  <div class="modal-box">
+    <h3>Save As</h3>
+    <p>Enter the server-side file path:</p>
+    <input class="oe-input" id="save-as-path" placeholder="/path/to/model.asdf"
+      onkeydown="if(event.key==='Enter')confirmSaveAs(); if(event.key==='Escape')this.closest('.modal-backdrop').style.display='none'">
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('save-as-modal').style.display='none'">Cancel</button>
+      <button class="btn primary" onclick="confirmSaveAs()">Save</button>
+    </div>
+  </div>
+</div>
 </body>
 </html>

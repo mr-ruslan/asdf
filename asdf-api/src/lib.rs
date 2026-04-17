@@ -5,6 +5,7 @@
 //! real-time.
 
 pub mod config;
+pub mod generator;
 pub mod handlers;
 pub mod state;
 

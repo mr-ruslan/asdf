@@ -101,7 +101,7 @@ async fn handle_command(line: &str, state: &AppState) -> bool {
 }
 
 async fn cmd_models(state: &AppState) {
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let running: Vec<&str> = interp.running_models().collect();
     let defs: Vec<_> = interp.definitions().collect();
     if defs.is_empty() {
@@ -126,7 +126,7 @@ async fn cmd_start(state: &AppState, model: &str, task: &str) {
         println!("usage: /start <model> [task]");
         return;
     }
-    let mut interp = state.write().await;
+    let mut interp = state.interpreter.write().await;
     match interp.start(model, task).await {
         Ok(_) => println!("started {model} / {task}"),
         Err(e) => println!("error: {e}"),
@@ -138,7 +138,7 @@ async fn cmd_stop(state: &AppState, model: &str) {
         println!("usage: /stop <model>");
         return;
     }
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     match interp.instance(model) {
         Some(inst) => {
             inst.stop();
@@ -153,7 +153,7 @@ async fn cmd_get(state: &AppState, model: &str, key: &str) {
         println!("usage: /get <model> <key>");
         return;
     }
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     if let Some(v) = interp.get_status(model, key) {
         println!("{key} (status) = {v}");
         return;
@@ -170,7 +170,7 @@ async fn cmd_set(state: &AppState, model: &str, key: &str, raw: &str) {
         println!("usage: /set <model> <key> <value>");
         return;
     }
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     // Determine type from definition
     let Some(def) = interp.definition(model) else {
         println!("model not found: {model}");
@@ -201,7 +201,7 @@ async fn cmd_goal(state: &AppState, model: &str, goal: &str) {
         println!("usage: /goal <model> <goal>");
         return;
     }
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let Some(def) = interp.definition(model) else {
         println!("model not found: {model}");
         return;
@@ -228,7 +228,7 @@ async fn cmd_task(state: &AppState, model: &str, task: &str) {
         println!("usage: /task <model> <task>");
         return;
     }
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let Some(def) = interp.definition(model) else {
         println!("model not found: {model}");
         return;

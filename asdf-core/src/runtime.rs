@@ -17,6 +17,7 @@
 //!    REPL / server mode — external code can read/write status and streams.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -199,10 +200,14 @@ pub struct Interpreter {
     definitions: HashMap<String, ModelDef>,
     /// Running model instances keyed by model name.
     instances: HashMap<String, Arc<ModelInstance>>,
+    /// The task name that each model was last started with (model → task).
+    active_tasks: HashMap<String, String>,
     /// Root scope. Parent of all model-level scopes.
     global_scope: Arc<Scope>,
     planner: Arc<dyn PlannerInterface>,
     executor: Arc<dyn ExecutorInterface>,
+    /// Source file paths for each model (tracked for Save/Save-As).
+    source_files: HashMap<String, PathBuf>,
 }
 
 impl Interpreter {
@@ -226,9 +231,11 @@ impl Interpreter {
         Ok(Self {
             definitions,
             instances: HashMap::new(),
+            active_tasks: HashMap::new(),
             global_scope: Arc::new(Scope::new(None)),
             planner,
             executor,
+            source_files: HashMap::new(),
         })
     }
 
@@ -258,6 +265,8 @@ impl Interpreter {
         }
 
         self.activate_task(model_name, task_name).await?;
+        self.active_tasks
+            .insert(model_name.to_owned(), task_name.to_owned());
 
         let instance = self
             .instances
@@ -281,8 +290,50 @@ impl Interpreter {
         self.definitions.get(name)
     }
 
+    /// Mutable access to a model definition (for the editing API).
+    pub fn definition_mut(&mut self, name: &str) -> Option<&mut ModelDef> {
+        self.definitions.get_mut(name)
+    }
+
+    /// Record (or update) the source file path for a model.
+    pub fn set_source_file(&mut self, model: &str, path: PathBuf) {
+        self.source_files.insert(model.to_owned(), path);
+    }
+
+    /// Retrieve the source file path for a model.
+    pub fn source_file(&self, model: &str) -> Option<&Path> {
+        self.source_files.get(model).map(PathBuf::as_path)
+    }
+
     pub fn running_models(&self) -> impl Iterator<Item = &str> {
         self.instances.keys().map(String::as_str)
+    }
+
+    /// Stop a running model instance and clean up its state.
+    /// Returns `true` if the model was running.
+    pub fn stop_model(&mut self, model_name: &str) -> bool {
+        self.active_tasks.remove(model_name);
+        if let Some(instance) = self.instances.remove(model_name) {
+            instance.stop();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// If `model_name` is currently running, stop it, re-instantiate it from the
+    /// current (possibly mutated) definition, and restart it with the same task.
+    /// Returns `true` if a restart was performed.
+    pub async fn restart_if_running(&mut self, model_name: &str) -> Result<bool, RuntimeError> {
+        let Some(task_name) = self.active_tasks.get(model_name).cloned() else {
+            return Ok(false);
+        };
+        // Stop and drop the old instance.
+        if let Some(old) = self.instances.remove(model_name) {
+            old.stop();
+        }
+        self.start(model_name, &task_name).await?;
+        Ok(true)
     }
 
     pub fn get_status(&self, model: &str, key: &str) -> Option<StatusValue> {
@@ -364,8 +415,17 @@ impl Interpreter {
 
         // --- Wire stream bindings ---
         let stream_seq = Arc::new(watch::channel(0u64).0);
-        let local_value_cache = Arc::new(tokio::sync::Mutex::new(HashMap::<String, StreamValue>::new()));
-        spawn_binding_tasks(&def, &scope, &status, Arc::clone(&stream_seq), Arc::clone(&self.executor), Arc::clone(&local_value_cache));
+        let local_value_cache = Arc::new(tokio::sync::Mutex::new(
+            HashMap::<String, StreamValue>::new(),
+        ));
+        spawn_binding_tasks(
+            &def,
+            &scope,
+            &status,
+            Arc::clone(&stream_seq),
+            Arc::clone(&self.executor),
+            Arc::clone(&local_value_cache),
+        );
 
         let stopped = Arc::new(AtomicBool::new(false));
         let stop_notify = Arc::new(Notify::new());

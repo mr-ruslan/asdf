@@ -376,6 +376,13 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                     warn!(path = %path.join("."), "run: operation not found in scope");
                     return;
                 };
+                // Respect the `when:` precondition — skip if condition is not satisfied.
+                if let Some(cond) = &op.condition {
+                    let snap = ctx.status.snapshot();
+                    if !eval_cond(cond, &snap) {
+                        return;
+                    }
+                }
                 let op_key = op.key();
                 ctx.set_phase(ProcessPhase::Running(op_key.clone()));
 
@@ -471,7 +478,11 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
         .outputs
         .iter()
         .filter_map(|p| p.last().cloned())
-        .filter(|name| cached.get(op_name_str).is_some_and(|s| s.contains(name.as_str())))
+        .filter(|name| {
+            cached
+                .get(op_name_str)
+                .is_some_and(|s| s.contains(name.as_str()))
+        })
         .collect();
     drop(cached);
     // Python returns "result" for single plain return — map declared name to backend key.

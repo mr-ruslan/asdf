@@ -214,6 +214,8 @@ async fn main() -> anyhow::Result<()> {
 
     // 3. Parse .asdf files → model definitions
     let mut all_defs = HashMap::new();
+    // Track which models came from which file (for Save/Save-As).
+    let mut model_source_files: Vec<(String, PathBuf)> = Vec::new();
     for path in &cli.files {
         let src =
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -224,6 +226,10 @@ async fn main() -> anyhow::Result<()> {
         let defs = loader::load_program(&ast, &pre.inline_blocks)
             .map_err(|e| anyhow::anyhow!("load error in {}: {e}", path.display()))?;
         info!(file = %path.display(), models = defs.len(), "loaded");
+        let abs_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        for name in defs.keys() {
+            model_source_files.push((name.clone(), abs_path.clone()));
+        }
         all_defs.extend(defs);
     }
 
@@ -242,8 +248,11 @@ async fn main() -> anyhow::Result<()> {
     let executor = Arc::new(SharedExecutor::new(backend_executor));
 
     // 5. Create interpreter
-    let interpreter = Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
+    let mut interpreter = Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
         .context("failed to create interpreter")?;
+    for (model_name, path) in model_source_files {
+        interpreter.set_source_file(&model_name, path);
+    }
 
     // 6. Wrap in shared state and build API server
     let api_config: ApiConfig = cfg.to_api_config();
@@ -254,6 +263,7 @@ async fn main() -> anyhow::Result<()> {
     if let Some(task) = &cli.task {
         let model_name = cli.model.clone().or_else(|| {
             state
+                .interpreter
                 .try_read()
                 .ok()
                 .and_then(|g| g.definitions().next().map(|(n, _)| n.to_owned()))
@@ -261,6 +271,7 @@ async fn main() -> anyhow::Result<()> {
         if let Some(model) = model_name {
             info!(model = %model, task = %task, "activating startup task");
             state
+                .interpreter
                 .write()
                 .await
                 .start(&model, task)
@@ -300,7 +311,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // 10. Shutdown: destroy backend sessions and free resources.
-    state.read().await.shutdown().await;
+    state.interpreter.read().await.shutdown().await;
 
     Ok(())
 }

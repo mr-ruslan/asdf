@@ -411,8 +411,7 @@ async fn prolong_values_loop(
             guard
                 .iter()
                 .filter(|(_, e)| {
-                    let remaining =
-                        e.deadline.saturating_duration_since(now).as_secs() as u32;
+                    let remaining = e.deadline.saturating_duration_since(now).as_secs() as u32;
                     remaining <= e.current_ttl_secs / 2
                 })
                 .map(|(uri, _)| uri.clone())

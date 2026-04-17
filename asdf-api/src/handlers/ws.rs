@@ -19,6 +19,7 @@ use tracing::{debug, warn};
 use asdf_core::status::StatusType;
 use asdf_core::stream::StreamValue;
 
+use crate::handlers::models;
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -108,7 +109,7 @@ pub async fn ws_handler(
 
 async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
     let (instance, mut event_pos, mut stream_seq_rx) = {
-        let interp = state.read().await;
+        let interp = state.interpreter.read().await;
         let Some(inst) = interp.instance(&model_name) else {
             warn!(model = %model_name, "WS: model not running — closing");
             return;
@@ -117,6 +118,8 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
         let seq_rx = inst.stream_seq_rx();
         (inst, pos, seq_rx)
     };
+
+    let mut def_seq_rx = state.def_seq.subscribe();
 
     debug!(model = %model_name, "WS client connected");
 
@@ -130,7 +133,13 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
                 .into_iter()
                 .map(|(k, v)| {
                     let ty = types.get(&k).map(status_type_json).unwrap_or(Value::Null);
-                    (k, StatusEntry { value: v.to_string(), ty })
+                    (
+                        k,
+                        StatusEntry {
+                            value: v.to_string(),
+                            ty,
+                        },
+                    )
                 })
                 .collect();
             let streams = instance
@@ -179,6 +188,20 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
                     break;
                 }
             }
+            Ok(()) = def_seq_rx.changed() => {
+                let detail = {
+                    let interp = state.interpreter.read().await;
+                    interp.definition(&model_name).map(models::model_to_detail)
+                };
+                if let Some(detail) = detail {
+                    let msg = serde_json::to_string(
+                        &serde_json::json!({"type": "model_def", "model": detail})
+                    ).unwrap_or_default();
+                    if sender.send(Message::Text(msg.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
             _ = ping_tick.tick() => {
                 if sender.send(Message::Ping(vec![].into())).await.is_err() {
                     break;
@@ -208,10 +231,7 @@ async fn handle_socket(socket: WebSocket, model_name: String, state: AppState) {
 // Incoming message handler
 // ---------------------------------------------------------------------------
 
-async fn handle_incoming(
-    instance: &asdf_core::runtime::ModelInstance,
-    text: &str,
-) {
+async fn handle_incoming(instance: &asdf_core::runtime::ModelInstance, text: &str) {
     let Ok(msg) = serde_json::from_str::<serde_json::Value>(text) else {
         return;
     };

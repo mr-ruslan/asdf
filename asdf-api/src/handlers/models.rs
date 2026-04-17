@@ -1,19 +1,21 @@
-//! REST handlers for model management and state inspection.
+//! REST handlers for model management, state inspection, and model editing.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use asdf_core::model::ModelDef;
-use asdf_core::operation::{CmpOp, CondExpr};
+use asdf_core::model::{GoalDef, ModelDef, StatusDecl, StreamDecl, TaskDef};
+use asdf_core::operation::{CmpOp, CodeRef, CondExpr, EffectEntry, OperationDef};
 use asdf_core::status::{StatusType, StatusValue};
-use asdf_core::stream::StreamValue;
+use asdf_core::stream::{StreamType, StreamValue};
 
+use crate::generator::{self, LayoutMeta};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -59,6 +61,7 @@ pub struct OperationInfo {
     pub name: String,
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    pub status_outputs: Vec<String>,
     pub condition: Option<Value>,
     pub effects: Vec<EffectInfo>,
     pub on_failure: Vec<EffectInfo>,
@@ -173,7 +176,7 @@ fn cond_to_json(c: &CondExpr) -> Value {
     }
 }
 
-fn model_to_detail(def: &ModelDef) -> ModelDetail {
+pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
     let streams = def
         .streams
         .values()
@@ -201,6 +204,7 @@ fn model_to_detail(def: &ModelDef) -> ModelDetail {
             name: op.name.join("."),
             inputs: op.inputs.iter().map(|p| p.join(".")).collect(),
             outputs: op.outputs.iter().map(|p| p.join(".")).collect(),
+            status_outputs: op.status_outputs.iter().map(|p| p.join(".")).collect(),
             condition: op.condition.as_ref().map(cond_to_json),
             effects: op
                 .effects
@@ -226,7 +230,13 @@ fn model_to_detail(def: &ModelDef) -> ModelDetail {
                         .collect(),
                 })
                 .collect(),
-            code: op.code.as_ref().map(|c| format!("{c:?}")),
+            code: op.code.as_ref().map(|c| match c {
+                CodeRef::Inline { backend, code } => {
+                    format!("{backend} @ {{:\n{code}\n:}}")
+                }
+                CodeRef::BackendUri { backend, uri } => format!("{backend}: \"{uri}\""),
+                CodeRef::Named(n) => n.clone(),
+            }),
         })
         .collect();
 
@@ -263,12 +273,56 @@ fn model_to_detail(def: &ModelDef) -> ModelDetail {
 }
 
 // ---------------------------------------------------------------------------
+// Private helpers
+// ---------------------------------------------------------------------------
+
+/// Replace all whole-word occurrences of `old` with `new_name` in a stream expression string.
+fn replace_ident_in_expr(expr: &str, old: &str, new_name: &str) -> String {
+    let old = old.as_bytes();
+    let src = expr.as_bytes();
+    let mut result = Vec::with_capacity(expr.len());
+    let mut i = 0;
+    while i < src.len() {
+        if src[i..].starts_with(old) {
+            let ok_before = i == 0 || !is_ident_byte(src[i - 1]);
+            let end = i + old.len();
+            let ok_after = end >= src.len() || !is_ident_byte(src[end]);
+            if ok_before && ok_after {
+                result.extend_from_slice(new_name.as_bytes());
+                i += old.len();
+                continue;
+            }
+        }
+        result.push(src[i]);
+        i += 1;
+    }
+    // SAFETY: src is valid UTF-8 (it's a &str), old and new_name are valid UTF-8,
+    // and we only replace ASCII identifier bytes, so the result is still valid UTF-8.
+    unsafe { String::from_utf8_unchecked(result) }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn cond_refs_status(cond: &CondExpr, status: &str) -> bool {
+    match cond {
+        CondExpr::Cmp { lhs, .. } => lhs.join(".") == status,
+        CondExpr::In { lhs, .. } => lhs.join(".") == status,
+        CondExpr::Not(inner) => cond_refs_status(inner, status),
+        CondExpr::And(l, r) | CondExpr::Or(l, r) => {
+            cond_refs_status(l, status) || cond_refs_status(r, status)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
 
 /// `GET /api/models` — list all model definitions and their running status.
 pub async fn list_models(State(state): State<AppState>) -> impl IntoResponse {
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let running: Vec<&str> = interp.running_models().collect();
     let models: Vec<ModelSummary> = interp
         .definitions()
@@ -286,7 +340,7 @@ pub async fn get_model(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     match interp.definition(&name) {
         Some(def) => Json(model_to_detail(def)).into_response(),
         None => (
@@ -302,7 +356,7 @@ pub async fn get_state(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let Some(instance) = interp.instance(&name) else {
         return (
             StatusCode::NOT_FOUND,
@@ -364,7 +418,7 @@ pub async fn set_status(
     Path((name, key)): Path<(String, String)>,
     Json(body): Json<SetStatusBody>,
 ) -> impl IntoResponse {
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     let Some(def) = interp.definition(&name) else {
         return (
             StatusCode::NOT_FOUND,
@@ -411,7 +465,7 @@ pub async fn set_stream(
     Json(body): Json<SetStreamBody>,
 ) -> impl IntoResponse {
     let val = json_to_stream_value(&body.value);
-    let interp = state.read().await;
+    let interp = state.interpreter.read().await;
     match interp.set_stream(&name, &key, val) {
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(e) => (StatusCode::NOT_FOUND, Json(json!({"error": e.to_string()}))).into_response(),
@@ -441,6 +495,1008 @@ fn json_to_stream_value(v: &Value) -> StreamValue {
     }
 }
 
+/// Parse a `StreamType` from its JSON representation (same format `stream_type_to_json` produces).
+fn json_to_stream_type(v: &Value) -> Option<StreamType> {
+    match v {
+        Value::String(s) => match s.as_str() {
+            "Int" => Some(StreamType::Int),
+            "Float" => Some(StreamType::Float),
+            "String" => Some(StreamType::String),
+            "Bool" => Some(StreamType::Bool),
+            "Bytes" => Some(StreamType::Bytes),
+            other => Some(StreamType::Named(other.to_owned())),
+        },
+        Value::Object(map) => {
+            if let Some(inner) = map.get("Optional") {
+                return Some(StreamType::Optional(Box::new(json_to_stream_type(inner)?)));
+            }
+            if let Some(inner) = map.get("List") {
+                return Some(StreamType::List(Box::new(json_to_stream_type(inner)?)));
+            }
+            if let Some(Value::Array(vs)) = map.get("Enum") {
+                let variants = vs
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                return Some(StreamType::Enum(variants));
+            }
+            if let Some(Value::Array(fields)) = map.get("Record") {
+                let fs = fields
+                    .iter()
+                    .filter_map(|f| {
+                        let n = f.get("name")?.as_str()?.to_owned();
+                        let t = json_to_stream_type(f.get("ty")?)?;
+                        Some((n, t))
+                    })
+                    .collect();
+                return Some(StreamType::Record(fs));
+            }
+            if let Some(n) = map.get("Named").and_then(Value::as_str) {
+                return Some(StreamType::Named(n.to_owned()));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Parse a `StatusType` from its JSON representation.
+fn json_to_status_type(v: &Value) -> Option<StatusType> {
+    match v {
+        Value::String(s) if s == "Bool" => Some(StatusType::Bool),
+        Value::Object(map) => {
+            if let Some(Value::Array(vs)) = map.get("Enum") {
+                let variants = vs
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                return Some(StatusType::Enum(variants));
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Parse a `StatusValue` from a string (used for default values and effect values).
+fn str_to_status_value(s: &str) -> StatusValue {
+    match s {
+        "true" | "1" => StatusValue::Bool(true),
+        "false" | "0" => StatusValue::Bool(false),
+        other => StatusValue::Variant(other.to_owned()),
+    }
+}
+
+/// Parse a `CondExpr` from the same JSON format `cond_to_json` produces.
+fn json_to_cond(v: &Value) -> Option<CondExpr> {
+    if let Some(cmp) = v.get("cmp") {
+        let lhs: Vec<String> = cmp
+            .get("lhs")?
+            .as_str()?
+            .split('.')
+            .map(str::to_owned)
+            .collect();
+        let op_str = cmp.get("op")?.as_str()?;
+        let rhs_str = cmp.get("rhs")?.as_str()?;
+        let op = match op_str {
+            "==" => CmpOp::Eq,
+            "!=" => CmpOp::Ne,
+            ">" => CmpOp::Gt,
+            "<" => CmpOp::Lt,
+            ">=" => CmpOp::Gte,
+            "<=" => CmpOp::Lte,
+            _ => return None,
+        };
+        let rhs = str_to_status_value(rhs_str);
+        return Some(CondExpr::Cmp { lhs, op, rhs });
+    }
+    if let Some(inv) = v.get("in") {
+        let lhs: Vec<String> = inv
+            .get("lhs")?
+            .as_str()?
+            .split('.')
+            .map(str::to_owned)
+            .collect();
+        let values = inv
+            .get("values")?
+            .as_array()?
+            .iter()
+            .map(|v| str_to_status_value(v.as_str().unwrap_or("")))
+            .collect();
+        return Some(CondExpr::In { lhs, values });
+    }
+    if let Some(inner) = v.get("not") {
+        return Some(CondExpr::Not(Box::new(json_to_cond(inner)?)));
+    }
+    if let Some(Value::Array(parts)) = v.get("and")
+        && parts.len() == 2
+    {
+        return Some(CondExpr::And(
+            Box::new(json_to_cond(&parts[0])?),
+            Box::new(json_to_cond(&parts[1])?),
+        ));
+    }
+    if let Some(Value::Array(parts)) = v.get("or")
+        && parts.len() == 2
+    {
+        return Some(CondExpr::Or(
+            Box::new(json_to_cond(&parts[0])?),
+            Box::new(json_to_cond(&parts[1])?),
+        ));
+    }
+    None
+}
+
+/// Parse `EffectEntry` list from JSON `[{target, values}, ...]`.
+fn json_to_effects(v: &Value, def: &ModelDef) -> Vec<EffectEntry> {
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|e| {
+            let target_str = e.get("target")?.as_str()?;
+            let target: Vec<String> = target_str.split('.').map(str::to_owned).collect();
+            let values_json = e.get("values")?.as_array()?;
+            let possible_values: Vec<StatusValue> = values_json
+                .iter()
+                .filter_map(|v| {
+                    let s = v.as_str()?;
+                    if s == "?" {
+                        // indefinite: expand to all possible values of the status type
+                        def.statuses.get(target_str).map(|sd| sd.ty.all_values())
+                    } else {
+                        Some(vec![str_to_status_value(s)])
+                    }
+                })
+                .flatten()
+                .collect();
+            Some(EffectEntry {
+                target,
+                possible_values,
+            })
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Model definition CRUD helpers
+// ---------------------------------------------------------------------------
+
+/// Notify WS clients of a def change and restart the model if it was running.
+///
+/// Must be called AFTER dropping the interpreter write lock so a new write lock
+/// can be acquired internally for the restart.
+async fn apply_def_change(state: &AppState, model_name: &str) {
+    state.notify_def_changed();
+    let mut interp = state.interpreter.write().await;
+    if let Err(e) = interp.restart_if_running(model_name).await {
+        tracing::warn!(model = model_name, error = %e, "restart after def change failed");
+    }
+}
+
+/// Return 404 when the model def is not found.
+macro_rules! get_def_mut {
+    ($interp:expr, $name:expr) => {
+        match $interp.definition_mut($name) {
+            Some(d) => d,
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "model not found"})),
+                )
+                    .into_response()
+            }
+        }
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Stream CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DefStreamBody {
+    pub name: Option<String>,
+    pub ty: Option<Value>,
+    pub expr: Option<Option<String>>,
+}
+
+/// `POST /api/models/:name/def/streams` — add a stream declaration.
+pub async fn def_add_stream(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DefStreamBody>,
+) -> impl IntoResponse {
+    let sname = match body.name.filter(|s| !s.is_empty()) {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"name required"})),
+            )
+                .into_response();
+        }
+    };
+    let ty = body
+        .ty
+        .as_ref()
+        .and_then(json_to_stream_type)
+        .unwrap_or(asdf_core::stream::StreamType::Float);
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.streams.contains_key(&sname) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"stream already exists"})),
+        )
+            .into_response();
+    }
+    def.streams.insert(
+        sname.clone(),
+        StreamDecl {
+            name: sname,
+            ty,
+            expr: None,
+        },
+    );
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `PUT /api/models/:name/def/streams/:key` — update a stream declaration.
+pub async fn def_update_stream(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<DefStreamBody>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    let Some(s) = def.streams.get_mut(&key) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"stream not found"})),
+        )
+            .into_response();
+    };
+    if let Some(ty_val) = body.ty.as_ref()
+        && let Some(ty) = json_to_stream_type(ty_val)
+    {
+        s.ty = ty;
+    }
+    if let Some(expr) = body.expr {
+        s.expr = expr;
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `DELETE /api/models/:name/def/streams/:key` — remove a stream declaration.
+pub async fn def_delete_stream(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.streams.shift_remove(&key).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"stream not found"})),
+        )
+            .into_response();
+    }
+    // Cascade: remove owned statuses (e.g. stream_name.ready, stream_name.null)
+    let prefix = format!("{key}.");
+    def.statuses.retain(|k, _| !k.starts_with(&prefix));
+    // Cascade: remove stream from all operation inputs/outputs
+    for op in def.operations.values_mut() {
+        op.inputs.retain(|p| !(p.len() == 1 && p[0] == key));
+        op.outputs.retain(|p| !(p.len() == 1 && p[0] == key));
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `POST /api/models/:name/def/streams/:key/rename` — rename a stream and cascade updates.
+pub async fn def_rename_stream(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<RenameBody>,
+) -> impl IntoResponse {
+    let new_name = match body.new_name.filter(|s| !s.is_empty()) {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"new_name required"})),
+            )
+                .into_response();
+        }
+    };
+    if new_name == key {
+        let interp = state.interpreter.read().await;
+        return match interp.definition(&name) {
+            Some(def) => {
+                (StatusCode::OK, Json(json!({"ok":true,"model":model_to_detail(def)}))).into_response()
+            }
+            None => {
+                (StatusCode::NOT_FOUND, Json(json!({"error":"model not found"}))).into_response()
+            }
+        };
+    }
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if !def.streams.contains_key(&key) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"stream not found"})),
+        )
+            .into_response();
+    }
+    if def.streams.contains_key(&new_name) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"name already exists"})),
+        )
+            .into_response();
+    }
+    // Rename stream entry (preserving order)
+    let idx = def.streams.get_index_of(&key).unwrap();
+    let mut s = def.streams.shift_remove(&key).unwrap();
+    s.name = new_name.clone();
+    def.streams.shift_insert(idx, new_name.clone(), s);
+
+    // Rename owned statuses (e.g. key.ready → new_name.ready)
+    let old_prefix = format!("{key}.");
+    let new_prefix = format!("{new_name}.");
+    let owned_keys: Vec<String> = def
+        .statuses
+        .keys()
+        .filter(|k| k.starts_with(&old_prefix))
+        .cloned()
+        .collect();
+    for old_sname in owned_keys {
+        let mut sd = def.statuses.shift_remove(&old_sname).unwrap();
+        let suffix = &old_sname[old_prefix.len()..];
+        let new_sname = format!("{new_prefix}{suffix}");
+        sd.name = new_sname.clone();
+        def.statuses.insert(new_sname, sd);
+    }
+
+    // Update operation inputs/outputs
+    for op in def.operations.values_mut() {
+        for p in op.inputs.iter_mut() {
+            if p.len() == 1 && p[0] == key {
+                p[0] = new_name.clone();
+            }
+        }
+        for p in op.outputs.iter_mut() {
+            if p.len() == 1 && p[0] == key {
+                p[0] = new_name.clone();
+            }
+        }
+    }
+
+    // Update stream expressions in other streams that reference the old name
+    for s in def.streams.values_mut() {
+        if let Some(expr) = &s.expr {
+            let updated = replace_ident_in_expr(expr, &key, &new_name);
+            if updated != *expr {
+                s.expr = Some(updated);
+            }
+        }
+    }
+
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Status definition CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DefStatusBody {
+    pub name: Option<String>,
+    pub ty: Option<Value>,
+    pub default: Option<Option<String>>,
+}
+
+#[derive(Deserialize)]
+pub struct RenameBody {
+    pub new_name: Option<String>,
+}
+
+/// `POST /api/models/:name/def/statuses` — add a status declaration.
+pub async fn def_add_status(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DefStatusBody>,
+) -> impl IntoResponse {
+    let sname = match body.name.filter(|s| !s.is_empty()) {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"name required"})),
+            )
+                .into_response();
+        }
+    };
+    let ty = body
+        .ty
+        .as_ref()
+        .and_then(json_to_status_type)
+        .unwrap_or(StatusType::Bool);
+    let default = body.default.flatten().as_deref().map(str_to_status_value);
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.statuses.contains_key(&sname) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"status already exists"})),
+        )
+            .into_response();
+    }
+    def.statuses.insert(
+        sname.clone(),
+        StatusDecl {
+            name: sname,
+            ty,
+            default,
+        },
+    );
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `PUT /api/models/:name/def/statuses/:key` — update a status declaration.
+pub async fn def_update_status(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<DefStatusBody>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    let Some(s) = def.statuses.get_mut(&key) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"status not found"})),
+        )
+            .into_response();
+    };
+    if let Some(ty_val) = body.ty.as_ref()
+        && let Some(ty) = json_to_status_type(ty_val)
+    {
+        s.ty = ty;
+    }
+    if let Some(dv) = body.default {
+        s.default = dv.as_deref().map(str_to_status_value);
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `DELETE /api/models/:name/def/statuses/:key` — remove a status declaration.
+pub async fn def_delete_status(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.statuses.shift_remove(&key).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"status not found"})),
+        )
+            .into_response();
+    }
+    // Cascade: remove status from operation effects/on_failure/status_outputs and conditions
+    for op in def.operations.values_mut() {
+        op.effects
+            .retain(|e| !(e.target.len() == 1 && e.target[0] == key));
+        op.on_failure
+            .retain(|e| !(e.target.len() == 1 && e.target[0] == key));
+        op.status_outputs
+            .retain(|p| !(p.len() == 1 && p[0] == key));
+        if op
+            .condition
+            .as_ref()
+            .map(|c| cond_refs_status(c, &key))
+            .unwrap_or(false)
+        {
+            op.condition = None;
+        }
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Operation CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DefOperationBody {
+    pub name: Option<String>,
+    pub inputs: Option<Vec<String>>,
+    pub outputs: Option<Vec<String>>,
+    pub status_outputs: Option<Vec<String>>,
+    pub condition: Option<Value>,
+    pub effects: Option<Value>,
+    pub on_failure: Option<Value>,
+    pub code: Option<Value>, // {backend, code} | {backend, uri} | null
+}
+
+fn body_to_operation(
+    body: &DefOperationBody,
+    def: &ModelDef,
+    existing: Option<&OperationDef>,
+) -> OperationDef {
+    let name_str = body
+        .name
+        .clone()
+        .or_else(|| existing.map(|e| e.name.join(".")))
+        .unwrap_or_default();
+    let name = name_str.split('.').map(str::to_owned).collect();
+
+    let inputs = body
+        .inputs
+        .as_ref()
+        .map(|v| {
+            v.iter()
+                .map(|s| s.split('.').map(str::to_owned).collect())
+                .collect()
+        })
+        .or_else(|| existing.map(|e| e.inputs.clone()))
+        .unwrap_or_default();
+
+    let outputs = body
+        .outputs
+        .as_ref()
+        .map(|v| {
+            v.iter()
+                .map(|s| s.split('.').map(str::to_owned).collect())
+                .collect()
+        })
+        .or_else(|| existing.map(|e| e.outputs.clone()))
+        .unwrap_or_default();
+
+    let status_outputs = body
+        .status_outputs
+        .as_ref()
+        .map(|v| {
+            v.iter()
+                .map(|s| s.split('.').map(str::to_owned).collect())
+                .collect()
+        })
+        .or_else(|| existing.map(|e| e.status_outputs.clone()))
+        .unwrap_or_default();
+
+    let condition = match &body.condition {
+        Some(Value::Null) => None,
+        Some(v) => json_to_cond(v),
+        None => existing.and_then(|e| e.condition.clone()),
+    };
+
+    let effects = body
+        .effects
+        .as_ref()
+        .map(|v| json_to_effects(v, def))
+        .or_else(|| existing.map(|e| e.effects.clone()))
+        .unwrap_or_default();
+
+    let on_failure = body
+        .on_failure
+        .as_ref()
+        .map(|v| json_to_effects(v, def))
+        .or_else(|| existing.map(|e| e.on_failure.clone()))
+        .unwrap_or_default();
+
+    let code = match &body.code {
+        Some(Value::Null) => None,
+        Some(v) => {
+            if let (Some(backend), Some(code_str)) = (
+                v.get("backend").and_then(Value::as_str),
+                v.get("code").and_then(Value::as_str),
+            ) {
+                Some(CodeRef::Inline {
+                    backend: backend.to_owned(),
+                    code: code_str.to_owned(),
+                })
+            } else if let (Some(backend), Some(uri)) = (
+                v.get("backend").and_then(Value::as_str),
+                v.get("uri").and_then(Value::as_str),
+            ) {
+                Some(CodeRef::BackendUri {
+                    backend: backend.to_owned(),
+                    uri: uri.to_owned(),
+                })
+            } else if let Some(backend) = v.as_str() {
+                Some(CodeRef::Named(backend.to_owned()))
+            } else {
+                existing.and_then(|e| e.code.clone())
+            }
+        }
+        None => existing.and_then(|e| e.code.clone()),
+    };
+
+    let spec = existing.map(|e| e.spec.clone()).unwrap_or_default();
+
+    OperationDef {
+        name,
+        inputs,
+        outputs,
+        status_outputs,
+        condition,
+        effects,
+        on_failure,
+        code,
+        spec,
+    }
+}
+
+/// `POST /api/models/:name/def/operations` — add an operation.
+pub async fn def_add_operation(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DefOperationBody>,
+) -> impl IntoResponse {
+    let op_name = match body.name.as_deref().filter(|s| !s.is_empty()) {
+        Some(n) => n.to_owned(),
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"name required"})),
+            )
+                .into_response();
+        }
+    };
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.operations.contains_key(&op_name) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"operation already exists"})),
+        )
+            .into_response();
+    }
+    let op = body_to_operation(&body, def, None);
+    def.operations.insert(op_name, op);
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `PUT /api/models/:name/def/operations/:key` — update an operation.
+pub async fn def_update_operation(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<DefOperationBody>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    let existing = def.operations.get(&key).cloned();
+    let Some(existing) = existing else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"operation not found"})),
+        )
+            .into_response();
+    };
+    let op = body_to_operation(&body, def, Some(&existing));
+    def.operations.insert(key, op);
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `DELETE /api/models/:name/def/operations/:key` — remove an operation.
+pub async fn def_delete_operation(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.operations.shift_remove(&key).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"operation not found"})),
+        )
+            .into_response();
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Goal CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DefGoalBody {
+    pub name: Option<String>,
+    pub constraints: Option<Vec<Value>>,
+}
+
+/// `POST /api/models/:name/def/goals` — add a goal.
+pub async fn def_add_goal(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DefGoalBody>,
+) -> impl IntoResponse {
+    let gname = match body.name.filter(|s| !s.is_empty()) {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"name required"})),
+            )
+                .into_response();
+        }
+    };
+    let constraints = body
+        .constraints
+        .as_deref()
+        .map(|v| v.iter().filter_map(json_to_cond).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    def.goals.insert(
+        gname.clone(),
+        GoalDef {
+            name: gname,
+            constraints,
+        },
+    );
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `PUT /api/models/:name/def/goals/:key` — update a goal's constraints.
+pub async fn def_update_goal(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<DefGoalBody>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    let Some(g) = def.goals.get_mut(&key) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"goal not found"})),
+        )
+            .into_response();
+    };
+    if let Some(cs) = body.constraints.as_deref() {
+        g.constraints = cs.iter().filter_map(json_to_cond).collect();
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `DELETE /api/models/:name/def/goals/:key` — remove a goal.
+pub async fn def_delete_goal(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.goals.shift_remove(&key).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"goal not found"})),
+        )
+            .into_response();
+    }
+    // Cascade: remove goal from all task goal lists
+    for task in def.tasks.values_mut() {
+        task.goals.retain(|g| g != &key);
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Task CRUD
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct DefTaskBody {
+    pub name: Option<String>,
+    pub processes: Option<Vec<String>>,
+    pub goals: Option<Vec<String>>,
+}
+
+/// `POST /api/models/:name/def/tasks` — add a task.
+pub async fn def_add_task(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<DefTaskBody>,
+) -> impl IntoResponse {
+    let tname = match body.name.filter(|s| !s.is_empty()) {
+        Some(n) => n,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"name required"})),
+            )
+                .into_response();
+        }
+    };
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    def.tasks.insert(
+        tname.clone(),
+        TaskDef {
+            name: tname,
+            processes: body.processes.unwrap_or_default(),
+            goals: body.goals.unwrap_or_default(),
+        },
+    );
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `PUT /api/models/:name/def/tasks/:key` — update a task.
+pub async fn def_update_task(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+    Json(body): Json<DefTaskBody>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    let Some(t) = def.tasks.get_mut(&key) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"task not found"})),
+        )
+            .into_response();
+    };
+    if let Some(ps) = body.processes {
+        t.processes = ps;
+    }
+    if let Some(gs) = body.goals {
+        t.goals = gs;
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+/// `DELETE /api/models/:name/def/tasks/:key` — remove a task.
+pub async fn def_delete_task(
+    State(state): State<AppState>,
+    Path((name, key)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let mut interp = state.interpreter.write().await;
+    let def = get_def_mut!(interp, &name);
+    if def.tasks.shift_remove(&key).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"task not found"})),
+        )
+            .into_response();
+    }
+    let detail = model_to_detail(def);
+    drop(interp);
+    apply_def_change(&state, &name).await;
+    (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Source generation + save
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct SourceQuery {
+    pub layout: Option<String>,
+}
+
+/// `GET /api/models/:name/source` — return generated ASDF source.
+pub async fn get_source(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(q): Query<SourceQuery>,
+) -> impl IntoResponse {
+    let interp = state.interpreter.read().await;
+    let Some(def) = interp.definition(&name) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"model not found"})),
+        )
+            .into_response();
+    };
+    let layout: LayoutMeta = q
+        .layout
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let src = generator::generate(def, &layout);
+    (StatusCode::OK, Json(json!({"source": src}))).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SaveBody {
+    pub layout: Option<LayoutMeta>,
+    /// Optional override path; if absent the original source file is overwritten.
+    pub path: Option<String>,
+}
+
+/// `POST /api/models/:name/source/save` — write generated ASDF source to disk.
+pub async fn save_source(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<SaveBody>,
+) -> impl IntoResponse {
+    let layout = body.layout.unwrap_or_default();
+    let mut interp = state.interpreter.write().await;
+
+    let src = {
+        let Some(def) = interp.definition(&name) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error":"model not found"})),
+            )
+                .into_response();
+        };
+        generator::generate(def, &layout)
+    };
+
+    let path: PathBuf = if let Some(p) = body.path.filter(|s| !s.is_empty()) {
+        PathBuf::from(p)
+    } else if let Some(p) = interp.source_file(&name) {
+        p.to_path_buf()
+    } else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"no source file path known — use Save As"})),
+        )
+            .into_response();
+    };
+
+    if let Err(e) = std::fs::write(&path, &src) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response();
+    }
+
+    interp.set_source_file(&name, path.clone());
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "path": path.to_string_lossy()})),
+    )
+        .into_response()
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle endpoints
 // ---------------------------------------------------------------------------
@@ -457,7 +1513,7 @@ pub async fn start_model(
     Json(body): Json<StartBody>,
 ) -> impl IntoResponse {
     let task = body.task.unwrap_or_else(|| "default".to_owned());
-    let mut interp = state.write().await;
+    let mut interp = state.interpreter.write().await;
     match interp.start(&name, &task).await {
         Ok(_) => (StatusCode::OK, Json(json!({"ok": true, "task": task}))).into_response(),
         Err(e) => (
@@ -473,16 +1529,14 @@ pub async fn stop_model(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    let interp = state.read().await;
-    match interp.instance(&name) {
-        Some(instance) => {
-            instance.stop();
-            (StatusCode::OK, Json(json!({"ok": true}))).into_response()
-        }
-        None => (
+    let mut interp = state.interpreter.write().await;
+    if interp.stop_model(&name) {
+        (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+    } else {
+        (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "model not running"})),
         )
-            .into_response(),
+            .into_response()
     }
 }
