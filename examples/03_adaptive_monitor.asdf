@@ -2,15 +2,14 @@
 # The planner tries a cheap quick restart first; falls back to full reload.
 
 model adaptive_monitor {
-    stream raw_temperature: Float?
-    stream temperature: Float? = raw_temperature |> distinct()
+    stream raw_temperature: Float  #@ui pos:346,0
+    stream temperature: Float = raw_temperature |> distinct()  #@ui pos:558,0
 
-    status monitor_up: Bool = 0
+    status monitor_up: Bool = false  #@ui pos:163,262
 
-    # --- Temperature ---
-
-    operation poll_temperature {
+    operation poll_temperature {  #@ui pos:130,0
         out: [raw_temperature]
+        when: monitor_up == true
         code: python @ {:
             ()
             import random
@@ -18,7 +17,7 @@ model adaptive_monitor {
         :}
     }
 
-    operation print_temperature {
+    operation print_temperature {  #@ui pos:774,0 view:expanded
         in: [temperature]
         code: python @ {:
             (temperature,)
@@ -26,10 +25,7 @@ model adaptive_monitor {
         :}
     }
 
-    # --- Monitor health ---
-
-    # Status updater: run on timer, updates monitor_up
-    operation check_monitor {
+    operation check_monitor {  #@ui pos:0,262
         out: [&monitor_up]
         code: python @ {:
             ()
@@ -38,44 +34,32 @@ model adaptive_monitor {
         :}
     }
 
-    # Quick restart — cheap, chosen first
-    operation quick_restart {
-        when: monitor_up == 0
-        effect: {
-            monitor_up -> ?
-        }
+    operation quick_restart {  #@ui pos:357,189
+        when: monitor_up == false
+        effect: { monitor_up -> ? }
         code: python @ {:
             ()
             print("Attempting quick restart...")
         :}
-        spec: {
-            cost: 5
-        }
+        spec: { cost: 5 }
     }
 
-    # Full reload — expensive, can help if quick_restart failed
-    operation full_reload {
-        when: monitor_up == 0
-        effect: {
-            monitor_up -> ?
-        }
+    operation full_reload {  #@ui pos:355,316
+        when: monitor_up == false
+        effect: { monitor_up -> ? }
         code: python @ {:
             ()
             print("Performing full service reload...")
         :}
-        spec: {
-            cost: 25
-        }
+        spec: { cost: 25 }
     }
 
-    operation notify_down {
+    operation notify_down {  #@ui pos:140,382
         code: python @ {:
             ()
             print("ALERT: Monitor service is DOWN!")
         :}
     }
-
-    # --- Processes ---
 
     process temperature_polling {
         loop {
@@ -85,7 +69,7 @@ model adaptive_monitor {
     }
 
     process temperature_printer {
-        on(temperature.ready == 1) {
+        on(temperature.ready == true) {
             run(print_temperature)
         }
     }
@@ -98,15 +82,13 @@ model adaptive_monitor {
     }
 
     process down_notifier {
-        on(monitor_up == 0) {
+        on(monitor_up == false) {
             run(notify_down)
         }
     }
 
-    # --- Goal: keep monitor running ---
-
     goal monitor_running {
-        monitor_up == 1
+        monitor_up == true
     }
 
     task log_all {
@@ -126,4 +108,5 @@ model adaptive_monitor {
     task main_no_log {
         doctor
     }
+
 }

@@ -15,7 +15,7 @@ use asdf_core::operation::{CmpOp, CodeRef, CondExpr, EffectEntry, OperationDef};
 use asdf_core::status::{StatusType, StatusValue};
 use asdf_core::stream::{StreamType, StreamValue};
 
-use crate::generator::{self, LayoutMeta};
+use crate::generator::{self, extract_layout, LayoutMeta};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -40,6 +40,9 @@ pub struct ModelDetail {
     pub goals: Vec<GoalInfo>,
     pub processes: Vec<String>,
     pub tasks: Vec<TaskInfo>,
+    /// UI layout metadata parsed from `#@ui layout:` comment in the source file.
+    /// Only populated on `GET /api/models/:name`; empty for edit-operation responses.
+    pub layout: LayoutMeta,
 }
 
 #[derive(Serialize)]
@@ -277,6 +280,7 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
         goals,
         processes,
         tasks,
+        layout: LayoutMeta::default(),
     }
 }
 
@@ -351,7 +355,16 @@ pub async fn get_model(
 ) -> impl IntoResponse {
     let interp = state.interpreter.read().await;
     match interp.definition(&name) {
-        Some(def) => Json(model_to_detail(def)).into_response(),
+        Some(def) => {
+            let mut detail = model_to_detail(def);
+            // Restore saved UI layout from the source file if available.
+            if let Some(path) = interp.source_file(&name)
+                && let Ok(src) = std::fs::read_to_string(path)
+            {
+                detail.layout = extract_layout(&src);
+            }
+            Json(detail).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "model not found"})),
@@ -857,7 +870,7 @@ pub async fn def_rename_stream(
     s.name = new_name.clone();
     def.streams.shift_insert(idx, new_name.clone(), s);
 
-    // Rename owned statuses (e.g. key.ready → new_name.ready)
+    // Rename owned statuses (e.g. key.ready → new_name.ready), preserving order.
     let old_prefix = format!("{key}.");
     let new_prefix = format!("{new_name}.");
     let owned_keys: Vec<String> = def
@@ -866,12 +879,26 @@ pub async fn def_rename_stream(
         .filter(|k| k.starts_with(&old_prefix))
         .cloned()
         .collect();
-    for old_sname in owned_keys {
-        let mut sd = def.statuses.shift_remove(&old_sname).unwrap();
-        let suffix = &old_sname[old_prefix.len()..];
-        let new_sname = format!("{new_prefix}{suffix}");
-        sd.name = new_sname.clone();
-        def.statuses.insert(new_sname, sd);
+    if !owned_keys.is_empty() {
+        // Record original index of the first owned status; all owned statuses are
+        // consecutive so we can re-insert the group at the same position.
+        let insert_at = def.statuses.get_index_of(&owned_keys[0]).unwrap_or(def.statuses.len());
+        // Remove all owned entries and build renamed versions.
+        let renamed: Vec<(String, asdf_core::model::StatusDecl)> = owned_keys
+            .iter()
+            .map(|old| {
+                let mut sd = def.statuses.shift_remove(old).unwrap();
+                let suffix = &old[old_prefix.len()..];
+                let new_sname = format!("{new_prefix}{suffix}");
+                sd.name = new_sname.clone();
+                (new_sname, sd)
+            })
+            .collect();
+        // Re-insert at original position (removing them shifted subsequent items down,
+        // so insert_at now correctly points to where the group used to be).
+        for (i, (new_sname, sd)) in renamed.into_iter().enumerate() {
+            def.statuses.shift_insert(insert_at + i, new_sname, sd);
+        }
     }
 
     // Update operation inputs/outputs

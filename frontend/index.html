@@ -410,6 +410,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       <button class="btn-save" id="btn-save" onclick="doSave(false)">💾 Save</button>
       <button class="btn-save" id="btn-save-as" onclick="doSave(true)">Save As…</button>
     </div>
+    <button class="btn-save" id="btn-fit" onclick="fitView()" title="Fit all nodes in view" style="display:none">⊡ Fit</button>
   </div>
   <div id="cy-wrap">
     <div id="cy">
@@ -466,15 +467,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       <button class="ct-btn" id="ct-effect" data-mode="effect" title="Draw effect connection">→</button>
     </div>
     <!-- Floating panels (positioned by JS) -->
-    <div class="fp" id="fp-goals" style="left:16px;bottom:16px;display:none">
+    <div class="fp" id="fp-goals" style="left:60px;bottom:16px;display:none">
       <div class="fp-header">Goals <span class="count-badge" id="goals-badge">0</span></div>
       <div class="fp-body" id="goals-body"></div>
     </div>
-    <div class="fp" id="fp-processes" style="left:210px;bottom:16px;display:none">
+    <div class="fp" id="fp-processes" style="left:260px;bottom:16px;display:none">
       <div class="fp-header">Processes <span class="count-badge" id="procs-badge">0</span></div>
       <div class="fp-body" id="procs-body"></div>
     </div>
-    <div class="fp" id="fp-tasks" style="left:404px;bottom:16px;display:none">
+    <div class="fp" id="fp-tasks" style="left:460px;bottom:16px;display:none">
       <div class="fp-header">Tasks <span class="count-badge" id="tasks-badge">0</span></div>
       <div class="fp-body" id="tasks-body"></div>
     </div>
@@ -650,6 +651,8 @@ async function selectModel(name) {
     S.detachedOpPositions = new Map();
   }
   S.modelDef = await apiFetch(`/api/models/${name}`);
+  // Restore UI layout saved in the source file.
+  if (switching) restoreLayoutFromModelDef();
   try { S.liveState = await apiFetch(`/api/models/${name}/state`); } catch { S.liveState = null; }
   renderAll();
   connectWS(name);
@@ -799,7 +802,12 @@ function renderToolbar() {
   badge.style.display = running && activeTask ? '' : 'none';
 
   document.getElementById('file-menu').style.display = '';
+  document.getElementById('btn-fit').style.display = '';
   document.getElementById('conn-tool').style.display = 'flex';
+}
+
+function fitView() {
+  if (S.cy) S.cy.fit(S.cy.nodes(), 40);
 }
 
 // ── Render: Right panel ──────────────────────────────────────────────────────
@@ -2714,6 +2722,43 @@ function updateAutocompletes(def) {
   stsdl.innerHTML = statusNames.map(n => `<option value="${n}">`).join('');
 }
 
+// ── Layout restore ────────────────────────────────────────────────────────────
+function restoreLayoutFromModelDef() {
+  const layout = S.modelDef?.layout;
+  if (!layout) return;
+  const { positions = {}, views = {}, detachments = {} } = layout;
+  if (!Object.keys(positions).length && !Object.keys(detachments).length) return;
+
+  // Populate S.nodePositions keyed by cytoscape node ID.
+  for (const [key, [x, y]] of Object.entries(positions)) {
+    const colon = key.indexOf(':');
+    if (colon < 0) continue;
+    const kind = key.slice(0, colon);
+    const name = key.slice(colon + 1);
+    S.nodePositions[`${kind}_${cssId(name)}`] = { x, y };
+  }
+
+  // Restore expanded views.
+  for (const [key, view] of Object.entries(views)) {
+    if (view !== 'expanded') continue;
+    const colon = key.indexOf(':');
+    if (colon < 0) continue;
+    const kind = key.slice(0, colon);
+    const name = key.slice(colon + 1);
+    if (kind === 'stream') S.streamStatusExpanded.add(name);
+    else if (kind === 'op') S.opOutputExpanded.add(name);
+  }
+
+  // Restore detached status positions.
+  for (const [key, [x, y]] of Object.entries(detachments)) {
+    const colon = key.indexOf(':');
+    if (colon < 0) continue;
+    const name = key.slice(colon + 1);
+    S.detachedStatuses.add(name);
+    S.detachedPositions.set(name, { x, y });
+  }
+}
+
 // ── Save / Save As ────────────────────────────────────────────────────────────
 function collectLayout() {
   const positions = {}, views = {}, detachments = {};
@@ -2730,6 +2775,16 @@ function collectLayout() {
   });
   for (const [k, pos] of S.detachedPositions.entries()) {
     detachments[`status:${k}`] = [Math.round(pos.x), Math.round(pos.y)];
+  }
+  // Normalize: shift all positions so the top-left object sits at (0, 0).
+  const allCoords = [...Object.values(positions), ...Object.values(detachments)];
+  if (allCoords.length > 0) {
+    const minX = Math.min(...allCoords.map(([x]) => x));
+    const minY = Math.min(...allCoords.map(([, y]) => y));
+    if (minX !== 0 || minY !== 0) {
+      for (const k of Object.keys(positions))   { positions[k][0] -= minX; positions[k][1] -= minY; }
+      for (const k of Object.keys(detachments)) { detachments[k][0] -= minX; detachments[k][1] -= minY; }
+    }
   }
   return { positions, views, detachments };
 }

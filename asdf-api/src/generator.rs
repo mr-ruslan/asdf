@@ -36,13 +36,82 @@ pub struct LayoutMeta {
 // Public entry point
 // ---------------------------------------------------------------------------
 
-/// Generate ASDF source text from a model definition and optional UI layout.
+/// Parse UI layout hints from ASDF source comments and return a [`LayoutMeta`].
+///
+/// Two comment forms are recognised:
+/// - Per-element trailing comment: `  #@ui pos:x,y [view:expanded]`
+///   on the same line as `stream`, `status`, or `operation` declarations.
+/// - Model-level `#@ui detach:{json}` — detached status positions (stream-owned
+///   statuses that are not individually listed in source).
+pub fn extract_layout(src: &str) -> LayoutMeta {
+    let mut positions = HashMap::new();
+    let mut views = HashMap::new();
+    let mut detachments = HashMap::new();
+
+    for line in src.lines() {
+        let trimmed = line.trim();
+
+        // Model-level: detached status positions
+        if let Some(rest) = trimmed.strip_prefix("#@ui detach:")
+            && let Ok(map) = serde_json::from_str::<HashMap<String, [f64; 2]>>(rest.trim())
+        {
+            detachments = map;
+            continue;
+        }
+
+        // Per-element: `#@ui pos:x,y [view:word]`
+        let Some(ui_off) = line.find("#@ui pos:") else { continue };
+        let ui = &line[ui_off + "#@ui pos:".len()..];
+        let (coord_str, rest_after) = ui.split_once(' ').unwrap_or((ui, ""));
+        let Some((xs, ys)) = coord_str.split_once(',') else { continue };
+        let (Ok(x), Ok(y)) = (xs.parse::<f64>(), ys.parse::<f64>()) else { continue };
+
+        let view = rest_after
+            .split_whitespace()
+            .find_map(|t| t.strip_prefix("view:"))
+            .unwrap_or("")
+            .to_owned();
+
+        // Determine kind:name from the beginning of the line.
+        let decl = line.trim_start();
+        let key = if let Some(r) = decl.strip_prefix("stream ") {
+            let name = r.split(':').next().unwrap_or("").trim();
+            if name.is_empty() { continue; }
+            format!("stream:{name}")
+        } else if let Some(r) = decl.strip_prefix("status ") {
+            let name = r.split(':').next().unwrap_or("").trim();
+            if name.is_empty() { continue; }
+            format!("status:{name}")
+        } else if let Some(r) = decl
+            .strip_prefix("operation ")
+            .or_else(|| decl.strip_prefix("op "))
+        {
+            let name = r.split(|c: char| c == '{' || c.is_whitespace()).next().unwrap_or("").trim();
+            if name.is_empty() { continue; }
+            format!("op:{name}")
+        } else {
+            continue;
+        };
+
+        positions.insert(key.clone(), [x, y]);
+        if !view.is_empty() {
+            views.insert(key, view);
+        }
+    }
+
+    LayoutMeta { positions, views, detachments }
+}
+
 pub fn generate(def: &ModelDef, layout: &LayoutMeta) -> String {
     let mut out = String::new();
     out.push_str(&format!("model {} {{\n", def.name));
 
-    for s in def.streams.values() {
-        out.push_str(&fmt_stream(s, layout));
+    // Model-level detach comment: positions of detached stream-owned statuses.
+    // Stream-owned statuses are auto-generated and have no source declaration, so
+    // their detached positions cannot be expressed as per-element comments.
+    if !layout.detachments.is_empty() {
+        let detach_json = serde_json::to_string(&layout.detachments).unwrap_or_default();
+        out.push_str(&format!("    #@ui detach:{detach_json}\n"));
     }
 
     // Skip stream-owned statuses (e.g. `temperature.ready`, `temperature.null`).
@@ -53,7 +122,6 @@ pub fn generate(def: &ModelDef, layout: &LayoutMeta) -> String {
         .statuses
         .values()
         .filter(|s| {
-            // A status is stream-owned if its name is `{stream}.{suffix}`.
             if let Some(dot) = s.name.rfind('.') {
                 !stream_names.contains(&s.name[..dot])
             } else {
@@ -62,23 +130,32 @@ pub fn generate(def: &ModelDef, layout: &LayoutMeta) -> String {
         })
         .collect();
 
+    // Blank line after model-level comments (if any).
+    if !layout.detachments.is_empty() && (!def.streams.is_empty() || !standalone_statuses.is_empty()) {
+        out.push('\n');
+    }
+
+    for s in def.streams.values() {
+        out.push_str(&fmt_stream(s, layout));
+    }
+
     let more_after_streams = !standalone_statuses.is_empty()
         || !def.operations.is_empty()
-        || !def.goals.is_empty()
         || !def.processes.is_empty()
+        || !def.goals.is_empty()
         || !def.tasks.is_empty();
     if !def.streams.is_empty() && more_after_streams {
         out.push('\n');
     }
 
-    for s in standalone_statuses {
+    for s in &standalone_statuses {
         out.push_str(&fmt_status(s, layout));
     }
     let more_after_statuses = !def.operations.is_empty()
-        || !def.goals.is_empty()
         || !def.processes.is_empty()
+        || !def.goals.is_empty()
         || !def.tasks.is_empty();
-    if !def.statuses.is_empty() && more_after_statuses {
+    if !standalone_statuses.is_empty() && more_after_statuses {
         out.push('\n');
     }
 
@@ -87,13 +164,14 @@ pub fn generate(def: &ModelDef, layout: &LayoutMeta) -> String {
         out.push('\n');
     }
 
-    for goal in def.goals.values() {
-        out.push_str(&fmt_goal(goal));
+    // Type order: streams → statuses → operations → processes → goals → tasks
+    for proc in def.processes.values() {
+        out.push_str(&fmt_process(proc));
         out.push('\n');
     }
 
-    for proc in def.processes.values() {
-        out.push_str(&fmt_process(proc));
+    for goal in def.goals.values() {
+        out.push_str(&fmt_goal(goal));
         out.push('\n');
     }
 
