@@ -1,0 +1,54 @@
+{
+  "name": "asdf-language",
+  "displayName": "ASDF Language",
+  "description": "Syntax highlighting for ASDF (Active-knowledge Status-driven Data Flow) language",
+  "version": "0.1.0",
+  "publisher": "asdf",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "asdf",
+        "aliases": [
+          "ASDF",
+          "asdf"
+        ],
+        "extensions": [
+          ".asdf"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "asdf",
+        "scopeName": "source.asdf",
+        "path": "./syntaxes/asdf.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.python": "python",
+          "source.rust": "rust",
+          "source.js": "javascript",
+          "source.ts": "typescript"
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "editor.tokenColorCustomizations": {
+        "textMateRules": [
+          {
+            "scope": "comment.line.ui-position.asdf",
+            "settings": {
+              "foreground": "#666666",
+              "fontStyle": ""
+            }
+          }
+        ]
+      }
+    }
+  }
+}

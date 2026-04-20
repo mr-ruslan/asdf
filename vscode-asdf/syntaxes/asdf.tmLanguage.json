@@ -1,0 +1,299 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "ASDF",
+  "scopeName": "source.asdf",
+  "fileTypes": ["asdf"],
+  "patterns": [
+    { "include": "#ui-comment" },
+    { "include": "#line-comment" },
+    { "include": "#block-comment" },
+    { "include": "#inline-python" },
+    { "include": "#inline-sh" },
+    { "include": "#inline-rust" },
+    { "include": "#inline-js" },
+    { "include": "#inline-ts" },
+    { "include": "#inline-generic" },
+    { "include": "#string" },
+    { "include": "#backend-uri" },
+    { "include": "#declaration-keywords" },
+    { "include": "#operation-field-keywords" },
+    { "include": "#control-keywords" },
+    { "include": "#logical-operators" },
+    { "include": "#type-primitives" },
+    { "include": "#builtin-combinators" },
+    { "include": "#builtin-values" },
+    { "include": "#operators" },
+    { "include": "#numbers" }
+  ],
+  "repository": {
+    "ui-comment": {
+      "comment": "UI position backup comments (#@...) — rendered grey so they are nearly invisible",
+      "name": "comment.line.ui-position.asdf",
+      "match": "#@.*$"
+    },
+    "line-comment": {
+      "name": "comment.line.number-sign.asdf",
+      "match": "#.*$"
+    },
+    "block-comment": {
+      "name": "comment.block.asdf",
+      "begin": "/\\*",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.comment.begin.asdf" }
+      },
+      "end": "\\*/",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.comment.end.asdf" }
+      }
+    },
+
+    "inline-python": {
+      "comment": "Inline Python code block: python @ {:...:}",
+      "name": "meta.embedded.block.python.asdf",
+      "begin": "\\b(python)\\s*(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.python",
+      "patterns": [{ "include": "source.python" }]
+    },
+    "inline-sh": {
+      "comment": "Inline shell code block: sh @ {:...:}. No embedded grammar — shell grammars consume } which breaks the :} end delimiter.",
+      "name": "meta.embedded.block.shell.asdf",
+      "begin": "\\b(sh)\\s*(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      }
+    },
+    "inline-rust": {
+      "comment": "Inline Rust code block: rust @ {:...:}",
+      "name": "meta.embedded.block.rust.asdf",
+      "begin": "\\b(rust)\\s*(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.rust",
+      "patterns": [{ "include": "source.rust" }]
+    },
+    "inline-js": {
+      "comment": "Inline JavaScript code block: js @ {:...:}",
+      "name": "meta.embedded.block.js.asdf",
+      "begin": "\\b(js|javascript)\\s*(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.js",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "inline-ts": {
+      "comment": "Inline TypeScript code block: ts @ {:...:}",
+      "name": "meta.embedded.block.ts.asdf",
+      "begin": "\\b(ts|typescript)\\s*(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.ts",
+      "patterns": [{ "include": "source.ts" }]
+    },
+    "inline-generic": {
+      "comment": "Generic inline code block with {: :} delimiter (unknown backend)",
+      "name": "meta.embedded.block.generic.asdf",
+      "begin": "(@)\\s*(\\{:)",
+      "beginCaptures": {
+        "1": { "name": "keyword.operator.at.asdf" },
+        "2": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": ":\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      }
+    },
+
+    "string": {
+      "name": "string.quoted.double.asdf",
+      "begin": "\"",
+      "beginCaptures": {
+        "0": { "name": "punctuation.definition.string.begin.asdf" }
+      },
+      "end": "\"",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.string.end.asdf" }
+      },
+      "patterns": [
+        {
+          "name": "meta.interpolation.asdf",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.interpolation.begin.asdf" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.interpolation.end.asdf" }
+          },
+          "patterns": [{ "include": "$self" }]
+        },
+        {
+          "name": "constant.character.escape.asdf",
+          "match": "\\\\."
+        }
+      ]
+    },
+
+    "backend-uri": {
+      "comment": "Backend reference: python:\"path\", sh:\"path\", uri:\"...\", etc.",
+      "match": "\\b(python|sh|rust|js|typescript|uri|grpc)(:)(\"[^\"]*\")",
+      "captures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "punctuation.separator.asdf" },
+        "3": { "name": "string.quoted.double.asdf" }
+      }
+    },
+
+    "declaration-keywords": {
+      "patterns": [
+        {
+          "comment": "Top-level and model-level declaration keywords followed by an identifier name",
+          "match": "\\b(model|stream|status|operation|goal|process|task|mode|fragment|type)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.asdf" },
+            "2": { "name": "entity.name.declaration.asdf" }
+          }
+        },
+        {
+          "comment": "~import and import",
+          "match": "(~?)(\\bimport\\b)",
+          "captures": {
+            "1": { "name": "keyword.operator.bind.asdf" },
+            "2": { "name": "keyword.control.import.asdf" }
+          }
+        },
+        {
+          "comment": "from keyword for model inheritance",
+          "name": "keyword.control.from.asdf",
+          "match": "\\bfrom\\b"
+        }
+      ]
+    },
+
+    "operation-field-keywords": {
+      "comment": "Field keywords inside operation, goal, task, mode, spec blocks",
+      "name": "keyword.other.field.asdf",
+      "match": "^\\s*(in|out|when|effect|code|spec|want|run)(?=\\s*:)"
+    },
+
+    "control-keywords": {
+      "name": "keyword.control.asdf",
+      "match": "\\b(loop|on|delay|run|set|if|else|want|as)\\b"
+    },
+
+    "logical-operators": {
+      "name": "keyword.operator.logical.asdf",
+      "match": "\\b(not|and|or|in)\\b"
+    },
+
+    "type-primitives": {
+      "name": "support.type.primitive.asdf",
+      "match": "\\b(Bool|Int|Float|String|Bytes|enum)\\b"
+    },
+
+    "builtin-combinators": {
+      "comment": "Built-in reactive combinators and pipe stage functions",
+      "name": "support.function.builtin.asdf",
+      "match": "\\b(combineLatest|merge|zip|concat|switchMap|withLatest|map|filter|scan|window|debounce|throttle|distinct|take|skip|flatMap|avg|max|min|count|sum)(?=\\s*\\()"
+    },
+
+    "builtin-values": {
+      "name": "constant.language.asdf",
+      "match": "\\b(true|false|null)\\b"
+    },
+
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.pipe.asdf",
+          "match": "\\|>"
+        },
+        {
+          "name": "keyword.operator.bind.asdf",
+          "match": "~"
+        },
+        {
+          "name": "keyword.operator.effect.asdf",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.lambda.asdf",
+          "match": "=>"
+        },
+        {
+          "name": "keyword.operator.comparison.asdf",
+          "match": "==|!=|>=|<="
+        },
+        {
+          "name": "keyword.operator.comparison.asdf",
+          "match": "(?<![=><!])>(?![>=])|(?<![=<>!])<(?![<=])"
+        },
+        {
+          "name": "keyword.operator.assignment.asdf",
+          "match": "(?<![=!<>~])=(?![=>])"
+        },
+        {
+          "name": "keyword.operator.deref.asdf",
+          "match": "&"
+        },
+        {
+          "name": "keyword.operator.indefinite.asdf",
+          "match": "\\?"
+        }
+      ]
+    },
+
+    "numbers": {
+      "patterns": [
+        {
+          "comment": "Float literal (with optional sign and optional exponent)",
+          "name": "constant.numeric.float.asdf",
+          "match": "[+-]?(?:\\d+\\.\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?"
+        },
+        {
+          "comment": "Integer literal with optional duration/unit suffix (30s, 100ms, 500MB)",
+          "match": "[+-]?\\d+([a-zA-Z][a-zA-Z0-9_]*)?",
+          "captures": {
+            "0": { "name": "constant.numeric.integer.asdf" },
+            "1": { "name": "keyword.other.unit.asdf" }
+          }
+        }
+      ]
+    }
+  }
+}
