@@ -98,6 +98,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .btn.danger { background: #2d1b1b; border-color: var(--red); color: var(--red); }
 .btn.danger:hover { background: #3d2020; }
 #task-select { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: var(--r); padding: 4px 8px; font-size: 12px; font-family: var(--font); cursor: pointer; }
+.active-task-badge { font-size: 10px; font-weight: 600; color: var(--green); background: #162216; border: 1px solid var(--green); border-radius: 12px; padding: 2px 8px; }
 
 /* ── Graph canvas ── */
 #cy-wrap { flex: 1; position: relative; }
@@ -766,16 +767,37 @@ function renderAll() {
 function renderToolbar() {
   const def = S.modelDef;
   if (!def) return;
-  const running = S.models.find(m => m.name === S.currentModel)?.running;
+  const modelInfo = S.models.find(m => m.name === S.currentModel);
+  const running = modelInfo?.running;
+  const activeTask = modelInfo?.active_task;
   const titleEl = document.getElementById('model-title');
   titleEl.textContent = def.name;
 
   const sel = document.getElementById('task-select');
+  const prevSelValue = sel.value;
   sel.innerHTML = def.tasks.map(t => `<option value="${t.name}">${t.name}</option>`).join('');
   sel.style.display = def.tasks.length ? '' : 'none';
+  // Sync selector to actually running task; otherwise restore previous selection.
+  if (running && activeTask) {
+    sel.value = activeTask;
+  } else if (prevSelValue) {
+    sel.value = prevSelValue;
+  }
 
   document.getElementById('btn-start').style.display = running ? 'none' : '';
   document.getElementById('btn-stop').style.display = running ? '' : 'none';
+
+  // Show active task badge next to stop button when running.
+  let badge = document.getElementById('active-task-badge');
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.id = 'active-task-badge';
+    badge.className = 'active-task-badge';
+    document.getElementById('btn-stop').insertAdjacentElement('afterend', badge);
+  }
+  badge.textContent = running && activeTask ? activeTask : '';
+  badge.style.display = running && activeTask ? '' : 'none';
+
   document.getElementById('file-menu').style.display = '';
   document.getElementById('conn-tool').style.display = 'flex';
 }
@@ -888,7 +910,7 @@ function updateLiveUI() {
         if (S.detachedStatuses.has(s.name)) {
           // Detached: standalone status node
           const node = S.cy.$(`#status_${cssId(s.name)}`);
-          if (node.length) { node.data('label', `${s.name.split('.').pop()}\n${v}`); node.data('liveValue', v); }
+          if (node.length) { node.data('label', `${s.name.split('.').pop()}\n${v}`); node.data('liveValue', v); node.data('value', v); }
         } else if (S.streamStatusExpanded.has(owner)) {
           // Expanded: update row node value (CSS re-applies color)
           const row = S.cy.$(`#srow_${cssId(s.name)}`);
@@ -900,6 +922,7 @@ function updateLiveUI() {
         if (node.length) {
           node.data('label', `${s.name}\n${v}`);
           node.data('liveValue', v);
+          node.data('value', v);
           node.data('violated', isStatusViolatingGoal(s.name, v));
         }
       }
@@ -1143,14 +1166,14 @@ function buildNodes(def, live) {
       const shortName = s.name.split('.').pop();
       const detached = S.detachedStatuses.has(s.name);
       if (detached) {
-        nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${shortName}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: true, parentStream: owner } });
+        nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${shortName}\n${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), detached: true, parentStream: owner } });
       } else if (S.streamStatusExpanded.has(owner)) {
         nodes.push({ data: { id: `srow_${cssId(s.name)}`, kind: 'status_row', name: s.name, label: `${shortName}: ${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), parentStream: owner }, style: { display: 'none' } });
         nodes.push({ data: { id: `sport_${cssId(s.name)}`, kind: 'status_port', name: s.name, parentStream: owner }, style: { display: 'none' } });
       }
       // collapsed & not detached → no node
     } else {
-      nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${s.name}\n${v}`, liveValue: v, ty: JSON.stringify(s.ty), detached: false, parentStream: null } });
+      nodes.push({ data: { id: `status_${cssId(s.name)}`, kind: 'status', name: s.name, label: `${s.name}\n${v}`, liveValue: v, value: v, ty: JSON.stringify(s.ty), detached: false, parentStream: null } });
     }
   }
 
@@ -1213,16 +1236,16 @@ function buildEdges(def, mode) {
   }
 
   if (mode.when) {
-    // Status → op condition edges
+    // Op → status condition edges (op depends on status — arrow points from op to status)
     for (const op of def.operations) {
       if (op.condition) {
+        const condLabel = condToStr(op.condition);
         for (const dep of condStatusDeps(op.condition)) {
           const owner = streamOwnerOf(dep);
           const expanded = owner && S.streamStatusExpanded.has(owner);
           const detached = owner && S.detachedStatuses.has(dep);
-          const srcId = (expanded && !detached) ? `sport_${cssId(dep)}` : `status_${cssId(dep)}`;
-          // Only add edge if source node exists
-          edges.push({ data: { id: `e_cond_${cssId(dep)}_${cssId(op.name)}`, source: srcId, target: `op_${cssId(op.name)}`, kind: 'condition' } });
+          const tgtId = (expanded && !detached) ? `sport_${cssId(dep)}` : `status_${cssId(dep)}`;
+          edges.push({ data: { id: `e_cond_${cssId(dep)}_${cssId(op.name)}`, source: `op_${cssId(op.name)}`, target: tgtId, kind: 'condition', label: condLabel } });
         }
       }
     }
@@ -1555,13 +1578,14 @@ function graphStyle() {
     { selector: 'node[kind="output_row"]', style: { shape: 'round-rectangle', 'corner-radius': 3, height: 20, width: 104, 'text-halign': 'left', 'text-valign': 'center', 'text-margin-x': 6, label: 'data(label)', 'font-size': 9, 'font-family': "'JetBrains Mono', monospace", 'background-color': '#1a1420', 'border-color': '#6e40c9', 'border-width': 1, 'color': '#bc8cff', 'z-index': 10 }},
     { selector: 'node[kind="output_port"]', style: { shape: 'ellipse', width: 8, height: 8, 'background-color': '#d29922', 'border-width': 0, label: '', 'z-index': 20 }},
     { selector: 'node[kind="status"]', style: { 'background-color': '#0d2818', 'border-color': '#3fb950', 'border-width': 1.5, 'color': '#c9d1d9', label: 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '90px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'ellipse', width: 70, height: 46 }},
+    { selector: 'node[kind="status"][value="false"]', style: { 'border-color': '#f85149', 'background-color': '#2d1b1b', 'color': '#c9d1d9' }},
     { selector: 'node[kind="status"][?violated]', style: { 'border-color': '#f85149', 'background-color': '#2d1b1b', 'color': '#f85149' }},
     { selector: 'node[kind="output"]', style: { 'background-color': '#1a1130', 'border-color': '#bc8cff', 'border-width': 1.5, 'color': '#d2b5ff', label: 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '80px', 'font-family': "'JetBrains Mono', monospace", 'font-size': 10, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 14, width: 90, height: 36 }},
     { selector: 'node[kind="op"]', style: { 'background-color': '#2b1f08', 'border-color': '#d29922', 'border-width': 1.5, 'color': '#e3b341', label: 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '100px', 'font-family': "'Inter', sans-serif", 'font-size': 10, 'font-weight': 500, 'text-valign': 'center', 'text-halign': 'center', shape: 'round-rectangle', 'corner-radius': 3, width: 120, height: 36 }},
     { selector: 'edge[kind="dataflow"]', style: { 'line-color': '#30363d', 'target-arrow-color': '#30363d', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
     { selector: 'edge[kind="effect"]', style: { 'line-color': '#3fb950', 'target-arrow-color': '#3fb950', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5, label: 'data(label)', 'font-size': 9, color: '#8b949e' }},
     { selector: 'edge[kind="status_output"]', style: { 'line-color': '#bc8cff', 'target-arrow-color': '#bc8cff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', width: 1.5 }},
-    { selector: 'edge[kind="condition"]', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
+    { selector: 'edge[kind="condition"]', style: { 'line-color': '#58a6ff', 'target-arrow-color': '#58a6ff', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5, label: 'data(label)', 'font-size': 9, color: '#8b949e' }},
     { selector: 'edge[kind="reactive"]', style: { 'line-color': '#388bfd', 'target-arrow-color': '#388bfd', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [4,3], width: 1.5 }},
     { selector: 'edge[kind="stdout"]', style: { 'line-color': '#6e40c9', 'target-arrow-color': '#6e40c9', 'target-arrow-shape': 'triangle', 'curve-style': 'bezier', 'line-style': 'dashed', 'line-dash-pattern': [2,4], width: 1, opacity: 0.4 }},
     { selector: 'edge[kind="ownership"]', style: { 'line-color': '#30363d', 'line-style': 'dashed', 'line-dash-pattern': [3,6], 'target-arrow-shape': 'none', 'source-arrow-shape': 'none', 'curve-style': 'bezier', width: 1, opacity: 0.55 }},
@@ -2234,6 +2258,7 @@ function operationForm(op, def) {
   const condStr = op.condition ? condToStr(op.condition) : '';
   const codeBackend = extractCodeBackend(op.code);
   const codeBody = extractCodeBody(op.code);
+  const specStr = op.spec ? Object.entries(op.spec).map(([k,v]) => `${k}: ${v}`).join(', ') : '';
   return `<div class="oe-field"><div class="oe-label">Name</div><input class="oe-input" id="oef-op-name-${cssId(op.name)}" value="${escHtml(op.name)}"></div>
     <div class="oe-field"><div class="oe-label">Inputs <button class="oe-add" onclick="toggleAddRow('op-inadd-${cssId(op.name)}')">+</button></div>
       <div class="oe-chips" id="oef-op-inputs-${cssId(op.name)}">${inChips}</div>
@@ -2247,6 +2272,7 @@ function operationForm(op, def) {
       <button type="button" class="oe-add" style="margin-top:3px" onclick="addEffectRow('${op.name}')">+ effect</button></div>
     <div class="oe-field"><div class="oe-label">Code backend</div><input class="oe-input" id="oef-op-backend-${cssId(op.name)}" value="${escHtml(codeBackend)}" placeholder="python"></div>
     <div class="oe-field"><div class="oe-label">Code body</div><textarea class="oe-textarea" id="oef-op-code-${cssId(op.name)}">${escHtml(codeBody)}</textarea></div>
+    <div class="oe-field"><div class="oe-label">Spec</div><input class="oe-input" id="oef-op-spec-${cssId(op.name)}" value="${escHtml(specStr)}" placeholder="key: value, key2: value2"></div>
     <button class="oe-save" onclick="saveOperation('${op.name}')">Save</button>`;
 }
 
@@ -2371,6 +2397,20 @@ function parseSimpleCond(s) {
   return { cmp: { lhs: m[1], op: m[2], rhs: m[3].trim() } };
 }
 
+function parseSpecStr(s) {
+  if (!s || !s.trim()) return {};
+  const result = {};
+  for (const part of s.split(',')) {
+    const colon = part.indexOf(':');
+    if (colon > 0) {
+      const k = part.slice(0, colon).trim();
+      const v = part.slice(colon + 1).trim();
+      if (k) result[k] = v;
+    }
+  }
+  return Object.keys(result).length ? result : {};
+}
+
 async function saveOperation(orig) {
   const id = cssId(orig);
   const name = document.getElementById(`oef-op-name-${id}`)?.value?.trim() || orig;
@@ -2385,8 +2425,10 @@ async function saveOperation(orig) {
   const backend = document.getElementById(`oef-op-backend-${id}`)?.value?.trim() || '';
   const codeBody = document.getElementById(`oef-op-code-${id}`)?.value || '';
   const code = backend && codeBody ? { backend, code: codeBody } : null;
+  const specRaw = document.getElementById(`oef-op-spec-${id}`)?.value?.trim() || '';
+  const spec = parseSpecStr(specRaw);
 
-  const body = { inputs, outputs, status_outputs, condition: condition || null, effects, code };
+  const body = { inputs, outputs, status_outputs, condition: condition || null, effects, code, spec };
 
   if (name !== orig) {
     await apiFetch(`/api/models/${S.currentModel}/def/operations/${orig}`, { method: 'DELETE' });
@@ -2711,10 +2753,27 @@ async function doSave(saveAs) {
         return;
       } catch (e) {
         if (e.name === 'AbortError') return;
-        // fall through to path modal
+        // fall through to blob download
       }
     }
-    openSaveAsModal();
+    // Fallback: generate source and trigger a browser download
+    try {
+      const layout2 = collectLayout();
+      const layoutStr2 = encodeURIComponent(JSON.stringify(layout2));
+      const { source: src2 } = await apiFetch(`/api/models/${S.currentModel}/source?layout=${layoutStr2}`);
+      const blob = new Blob([src2], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${S.currentModel}.asdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('File downloaded');
+    } catch (e) {
+      alert(`Save As failed: ${e.message}`);
+    }
     return;
   }
   // Regular save: store layout, show confirm modal

@@ -390,16 +390,14 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                 apply_effects(&result, &ctx.status);
                 apply_outputs(&result, &ctx.scope, &ctx.status);
 
-                // Reset .ready / set .null for all consumed input streams.
+                // Mark consumed input streams as "not ready" — the value still
+                // exists so `null` stays false (null means no value, not consumed).
                 for input_path in &op.inputs {
                     if ctx.scope.resolve_stream(input_path).is_some() {
                         let name = input_path.join(".");
                         let _ = ctx
                             .status
                             .set(&format!("{name}.ready"), StatusValue::Bool(false));
-                        let _ = ctx
-                            .status
-                            .set(&format!("{name}.null"), StatusValue::Bool(true));
                     }
                 }
 

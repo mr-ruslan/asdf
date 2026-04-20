@@ -8,7 +8,7 @@
 //! `"bar"` within that sub-scope.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use crate::operation::OperationDef;
 use crate::status::StatusRef;
@@ -34,6 +34,12 @@ pub enum ScopeItem {
 #[derive(Debug, Default)]
 pub struct Scope {
     entries: HashMap<String, ScopeItem>,
+    /// Live-patched operation overrides. Checked before `entries` for `resolve_operation`.
+    /// Allows updating running scopes without restarting the model instance.
+    op_overrides: RwLock<HashMap<String, Arc<OperationDef>>>,
+    /// Live-patched stream name aliases. Maps a new name to an existing `StreamRef`
+    /// so renamed streams remain accessible under their new names without restart.
+    stream_aliases: RwLock<HashMap<String, StreamRef>>,
     /// Parent scope. Resolution falls back here when a name is not found locally.
     parent: Option<Arc<Scope>>,
 }
@@ -42,6 +48,8 @@ impl Scope {
     pub fn new(parent: Option<Arc<Scope>>) -> Self {
         Self {
             entries: HashMap::new(),
+            op_overrides: RwLock::new(HashMap::new()),
+            stream_aliases: RwLock::new(HashMap::new()),
             parent,
         }
     }
@@ -81,10 +89,27 @@ impl Scope {
     }
 
     /// Resolve a path to a `StreamRef`.
+    ///
+    /// For single-segment paths, live aliases (from `alias_stream`) are checked
+    /// first so renamed streams are accessible under their new name immediately.
     pub fn resolve_stream(&self, path: &[String]) -> Option<StreamRef> {
+        if let [single] = path
+            && let Ok(aliases) = self.stream_aliases.read()
+            && let Some(s) = aliases.get(single.as_str())
+        {
+            return Some(s.clone());
+        }
         match self.resolve(path)? {
             ScopeItem::Stream(s) => Some(s),
             _ => None,
+        }
+    }
+
+    /// Register a live alias so that `new_name` resolves to the same `StreamRef`
+    /// as `old_name`. Called when a stream is renamed in the running model.
+    pub fn alias_stream(&self, new_name: &str, stream: StreamRef) {
+        if let Ok(mut aliases) = self.stream_aliases.write() {
+            aliases.insert(new_name.to_owned(), stream);
         }
     }
 
@@ -97,10 +122,36 @@ impl Scope {
     }
 
     /// Resolve a path to an `OperationDef`.
+    ///
+    /// For single-segment paths, live overrides (from `patch_operation`) are
+    /// checked first so hot-patched definitions take effect immediately.
     pub fn resolve_operation(&self, path: &[String]) -> Option<Arc<OperationDef>> {
+        if let [single] = path {
+            // Check overrides first (hot-patch support).
+            if let Ok(overrides) = self.op_overrides.read()
+                && let Some(op) = overrides.get(single.as_str())
+            {
+                return Some(Arc::clone(op));
+            }
+        }
         match self.resolve(path)? {
             ScopeItem::Operation(op) => Some(op),
             _ => None,
+        }
+    }
+
+    /// Hot-patch a single operation in this scope without rebuilding it.
+    /// The updated definition is immediately visible to any task holding this `Arc<Scope>`.
+    pub fn patch_operation(&self, name: &str, op: Arc<OperationDef>) {
+        if let Ok(mut overrides) = self.op_overrides.write() {
+            overrides.insert(name.to_owned(), op);
+        }
+    }
+
+    /// Remove a hot-patch override (e.g. when the operation is deleted from the def).
+    pub fn remove_operation_override(&self, name: &str) {
+        if let Ok(mut overrides) = self.op_overrides.write() {
+            overrides.remove(name);
         }
     }
 

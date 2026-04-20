@@ -7,7 +7,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use asdf_core::model::{GoalDef, ModelDef, StatusDecl, StreamDecl, TaskDef};
@@ -27,6 +27,8 @@ pub struct ModelSummary {
     pub name: String,
     pub running: bool,
     pub tasks: Vec<String>,
+    /// The task name the model was last started with, or `null` if not running.
+    pub active_task: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -66,6 +68,7 @@ pub struct OperationInfo {
     pub effects: Vec<EffectInfo>,
     pub on_failure: Vec<EffectInfo>,
     pub code: Option<String>,
+    pub spec: HashMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -206,18 +209,22 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
             outputs: op.outputs.iter().map(|p| p.join(".")).collect(),
             status_outputs: op.status_outputs.iter().map(|p| p.join(".")).collect(),
             condition: op.condition.as_ref().map(cond_to_json),
-            effects: op
-                .effects
-                .iter()
-                .map(|e| EffectInfo {
-                    target: e.target.join("."),
-                    values: e
-                        .possible_values
-                        .iter()
-                        .map(|v| v.as_str().to_owned())
-                        .collect(),
-                })
-                .collect(),
+            effects: {
+                let so_names: std::collections::HashSet<String> =
+                    op.status_outputs.iter().map(|p| p.join(".")).collect();
+                op.effects
+                    .iter()
+                    .filter(|e| !so_names.contains(&e.target.join(".")))
+                    .map(|e| EffectInfo {
+                        target: e.target.join("."),
+                        values: e
+                            .possible_values
+                            .iter()
+                            .map(|v| v.as_str().to_owned())
+                            .collect(),
+                    })
+                    .collect()
+            },
             on_failure: op
                 .on_failure
                 .iter()
@@ -237,6 +244,7 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
                 CodeRef::BackendUri { backend, uri } => format!("{backend}: \"{uri}\""),
                 CodeRef::Named(n) => n.clone(),
             }),
+            spec: op.spec.clone(),
         })
         .collect();
 
@@ -330,6 +338,7 @@ pub async fn list_models(State(state): State<AppState>) -> impl IntoResponse {
             name: name.to_owned(),
             running: running.contains(&name),
             tasks: def.tasks.keys().cloned().collect(),
+            active_task: interp.active_task(name).map(str::to_owned),
         })
         .collect();
     Json(models)
@@ -662,16 +671,13 @@ fn json_to_effects(v: &Value, def: &ModelDef) -> Vec<EffectEntry> {
 // Model definition CRUD helpers
 // ---------------------------------------------------------------------------
 
-/// Notify WS clients of a def change and restart the model if it was running.
+/// Notify WS clients that the model definition has changed.
 ///
-/// Must be called AFTER dropping the interpreter write lock so a new write lock
-/// can be acquired internally for the restart.
-async fn apply_def_change(state: &AppState, model_name: &str) {
+/// Does NOT restart the model — running processes continue uninterrupted.
+/// Call `hot_patch_*` helpers separately for changes that need to be picked
+/// up by running tasks immediately (e.g. operation updates).
+fn apply_def_change(state: &AppState) {
     state.notify_def_changed();
-    let mut interp = state.interpreter.write().await;
-    if let Err(e) = interp.restart_if_running(model_name).await {
-        tracing::warn!(model = model_name, error = %e, "restart after def change failed");
-    }
 }
 
 /// Return 404 when the model def is not found.
@@ -741,7 +747,7 @@ pub async fn def_add_stream(
     );
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -770,7 +776,7 @@ pub async fn def_update_stream(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -798,7 +804,7 @@ pub async fn def_delete_stream(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -892,9 +898,44 @@ pub async fn def_rename_stream(
         }
     }
 
+    // Update compiled binding tables so the new name is wired correctly after restart.
+    let rename_path = |path: &mut Vec<String>| {
+        for seg in path.iter_mut() {
+            if seg == &key {
+                *seg = new_name.clone();
+            }
+        }
+    };
+    for (lhs, rhs) in &mut def.bindings {
+        rename_path(lhs);
+        rename_path(rhs);
+    }
+    for (lhs, rhs) in &mut def.distinct_bindings {
+        rename_path(lhs);
+        rename_path(rhs);
+    }
+
+    // Collect operations that reference the renamed stream (for hot-patching below).
+    let affected_ops: Vec<(String, asdf_core::operation::OperationDef)> = def
+        .operations
+        .iter()
+        .filter(|(_, op)| {
+            op.inputs.iter().chain(op.outputs.iter()).any(|p| {
+                p.len() == 1 && p[0] == new_name
+            })
+        })
+        .map(|(k, op)| (k.clone(), op.clone()))
+        .collect();
+
     let detail = model_to_detail(def);
+    // Hot-patch the running scope: new stream name → same StreamRef.
+    interp.hot_patch_stream_rename(&name, &key, &new_name);
+    // Hot-patch affected operations so they use the new stream name.
+    for (op_key, op) in affected_ops {
+        interp.hot_patch_operation(&name, &op_key, std::sync::Arc::new(op));
+    }
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -955,7 +996,7 @@ pub async fn def_add_status(
     );
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -984,7 +1025,7 @@ pub async fn def_update_status(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1021,7 +1062,7 @@ pub async fn def_delete_status(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1029,16 +1070,35 @@ pub async fn def_delete_status(
 // Operation CRUD
 // ---------------------------------------------------------------------------
 
+/// Correctly distinguish absent field from explicit JSON `null`.
+fn deser_condition<'de, D>(de: D) -> Result<Option<Option<Value>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    // Value::deserialize will succeed for any JSON token including null.
+    let v = Value::deserialize(de)?;
+    if v.is_null() {
+        Ok(Some(None)) // explicit null → clear condition
+    } else {
+        Ok(Some(Some(v)))
+    }
+}
+
 #[derive(Deserialize)]
 pub struct DefOperationBody {
     pub name: Option<String>,
     pub inputs: Option<Vec<String>>,
     pub outputs: Option<Vec<String>>,
     pub status_outputs: Option<Vec<String>>,
-    pub condition: Option<Value>,
+    /// `None` = field absent (keep existing); `Some(None)` = explicit null (clear);
+    /// `Some(Some(v))` = set new condition.
+    #[serde(default, deserialize_with = "deser_condition")]
+    pub condition: Option<Option<Value>>,
     pub effects: Option<Value>,
     pub on_failure: Option<Value>,
     pub code: Option<Value>, // {backend, code} | {backend, uri} | null
+    /// Free-form key-value spec metadata (e.g. `{"timeout": "30s"}`).
+    pub spec: Option<HashMap<String, String>>,
 }
 
 fn body_to_operation(
@@ -1087,9 +1147,9 @@ fn body_to_operation(
         .unwrap_or_default();
 
     let condition = match &body.condition {
-        Some(Value::Null) => None,
-        Some(v) => json_to_cond(v),
-        None => existing.and_then(|e| e.condition.clone()),
+        None => existing.and_then(|e| e.condition.clone()), // field absent → keep existing
+        Some(None) => None,                                  // explicit null → clear
+        Some(Some(v)) => json_to_cond(v),                   // value → parse
     };
 
     let effects = body
@@ -1134,7 +1194,11 @@ fn body_to_operation(
         None => existing.and_then(|e| e.code.clone()),
     };
 
-    let spec = existing.map(|e| e.spec.clone()).unwrap_or_default();
+    let spec = body
+        .spec
+        .clone()
+        .or_else(|| existing.map(|e| e.spec.clone()))
+        .unwrap_or_default();
 
     OperationDef {
         name,
@@ -1175,10 +1239,12 @@ pub async fn def_add_operation(
             .into_response();
     }
     let op = body_to_operation(&body, def, None);
-    def.operations.insert(op_name, op);
+    def.operations.insert(op_name.clone(), op.clone());
     let detail = model_to_detail(def);
+    // Hot-patch running scope so the new operation is immediately available.
+    interp.hot_patch_operation(&name, &op_name, std::sync::Arc::new(op));
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1199,10 +1265,12 @@ pub async fn def_update_operation(
             .into_response();
     };
     let op = body_to_operation(&body, def, Some(&existing));
-    def.operations.insert(key, op);
+    def.operations.insert(key.clone(), op.clone());
     let detail = model_to_detail(def);
+    // Hot-patch running scope so processes pick up the new definition immediately.
+    interp.hot_patch_operation(&name, &key, std::sync::Arc::new(op));
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1221,8 +1289,10 @@ pub async fn def_delete_operation(
             .into_response();
     }
     let detail = model_to_detail(def);
+    // Remove any hot-patch override for the deleted operation.
+    interp.remove_operation_override(&name, &key);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1268,7 +1338,7 @@ pub async fn def_add_goal(
     );
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1292,7 +1362,7 @@ pub async fn def_update_goal(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1316,7 +1386,7 @@ pub async fn def_delete_goal(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1359,7 +1429,7 @@ pub async fn def_add_task(
     );
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1386,7 +1456,7 @@ pub async fn def_update_task(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 
@@ -1406,7 +1476,7 @@ pub async fn def_delete_task(
     }
     let detail = model_to_detail(def);
     drop(interp);
-    apply_def_change(&state, &name).await;
+    apply_def_change(&state);
     (StatusCode::OK, Json(json!({"ok": true, "model": detail}))).into_response()
 }
 

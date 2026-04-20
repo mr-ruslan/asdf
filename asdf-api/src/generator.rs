@@ -365,7 +365,16 @@ fn fmt_operation(op: &OperationDef, layout: &LayoutMeta, def: &ModelDef) -> Stri
         body.push_str(&format!("        when: {}\n", fmt_cond(cond)));
     }
 
-    let effects_str = fmt_effects(&op.effects, &status_tys);
+    // Exclude effects that are already declared via &status_outputs (auto-added by loader for planner).
+    let so_names: std::collections::HashSet<String> =
+        op.status_outputs.iter().map(|p| p.join(".")).collect();
+    let explicit_effects: Vec<_> = op
+        .effects
+        .iter()
+        .filter(|e| !so_names.contains(&e.target.join(".")))
+        .cloned()
+        .collect();
+    let effects_str = fmt_effects(&explicit_effects, &status_tys);
     if !effects_str.is_empty() {
         body.push_str(&format!("        effect: {{ {effects_str} }}\n"));
     }

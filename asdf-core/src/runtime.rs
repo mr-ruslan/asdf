@@ -75,6 +75,9 @@ pub struct ModelInstance {
     /// Local value cache: URI → fetched StreamValue. Used by distinct bindings to avoid
     /// duplicate gRPC fetches when multiple streams share the same BackendRef.
     pub local_value_cache: Arc<tokio::sync::Mutex<HashMap<String, StreamValue>>>,
+    /// Maps original (def-time) stream name → current name after hot-patch renames.
+    /// Allows `stream_snapshot` to emit values under the current user-visible name.
+    pub stream_name_remap: Arc<std::sync::RwLock<HashMap<String, String>>>,
     _process_handles: Vec<JoinHandle<()>>,
     _goal_handles: Vec<JoinHandle<()>>,
 }
@@ -120,10 +123,14 @@ impl ModelInstance {
 
     /// Snapshot of all stream values (None means no value has been produced yet).
     pub fn stream_snapshot(&self) -> HashMap<String, Option<StreamValue>> {
+        let remap = self.stream_name_remap.read().unwrap_or_else(|e| e.into_inner());
         self.def
             .streams
             .keys()
-            .map(|k| (k.clone(), self.get_stream(k)))
+            .map(|k| {
+                let current = remap.get(k).unwrap_or(k);
+                (current.clone(), self.get_stream(current))
+            })
             .collect()
     }
 
@@ -362,6 +369,54 @@ impl Interpreter {
         self.instances.get(model).cloned()
     }
 
+    /// The task name that the named model was last started with, if it is running.
+    pub fn active_task(&self, model_name: &str) -> Option<&str> {
+        self.active_tasks.get(model_name).map(String::as_str)
+    }
+
+    /// Hot-patch a single operation's definition in the running model's scope.
+    ///
+    /// This updates `op_overrides` in the live `Arc<Scope>`, so any process or
+    /// goal-monitor task that holds a reference to that scope will immediately
+    /// see the new definition. The stored `ModelDef` must already have been
+    /// updated before calling this.
+    pub fn hot_patch_operation(&self, model_name: &str, op_name: &str, new_def: Arc<OperationDef>) {
+        if let Some(instance) = self.instances.get(model_name) {
+            instance.scope.patch_operation(op_name, new_def);
+        }
+    }
+
+    /// Remove a hot-patch override for an operation (e.g. after the operation is deleted).
+    pub fn remove_operation_override(&self, model_name: &str, op_name: &str) {
+        if let Some(instance) = self.instances.get(model_name) {
+            instance.scope.remove_operation_override(op_name);
+        }
+    }
+
+    /// Register a stream alias in the running scope so the new name resolves to
+    /// the same `StreamRef` as the old name. Must be called after `definition_mut`
+    /// has already renamed the stream in the `ModelDef`.
+    pub fn hot_patch_stream_rename(&self, model_name: &str, old_name: &str, new_name: &str) {
+        let Some(instance) = self.instances.get(model_name) else {
+            return;
+        };
+        // Alias scope so new_name resolves to the same StreamRef as old_name.
+        let path = vec![old_name.to_owned()];
+        if let Some(stream_ref) = instance.scope.resolve_stream(&path) {
+            instance.scope.alias_stream(new_name, stream_ref);
+        }
+        // Update the name remap so stream_snapshot reports under the new name.
+        // Find the def-time key whose current name is old_name (supports chained renames).
+        if let Ok(mut remap) = instance.stream_name_remap.write() {
+            let def_key = remap
+                .iter()
+                .find(|(_, v)| v.as_str() == old_name)
+                .map(|(k, _)| k.clone())
+                .unwrap_or_else(|| old_name.to_owned());
+            remap.insert(def_key, new_name.to_owned());
+        }
+    }
+
     /// Download a backend-cached value by URI.
     ///
     /// Delegates to the executor's `fetch_value` method (no-op on `MockExecutor`).
@@ -441,6 +496,7 @@ impl Interpreter {
             stream_seq,
             cached_outputs: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             local_value_cache,
+            stream_name_remap: Arc::new(std::sync::RwLock::new(HashMap::new())),
             process_phases: HashMap::new(),
             _process_handles: Vec::new(),
             _goal_handles: Vec::new(),
@@ -547,6 +603,7 @@ impl Interpreter {
             stream_seq: Arc::clone(&instance.stream_seq),
             cached_outputs: Arc::clone(&instance.cached_outputs),
             local_value_cache: Arc::clone(&instance.local_value_cache),
+            stream_name_remap: Arc::clone(&instance.stream_name_remap),
             process_phases,
             _process_handles: process_handles,
             _goal_handles: goal_handles,
