@@ -7,6 +7,12 @@
     { "include": "#ui-comment" },
     { "include": "#line-comment" },
     { "include": "#block-comment" },
+    { "include": "#inline-python-heredoc" },
+    { "include": "#inline-rust-heredoc" },
+    { "include": "#inline-js-heredoc" },
+    { "include": "#inline-ts-heredoc" },
+    { "include": "#inline-sh-heredoc" },
+    { "include": "#inline-generic-heredoc" },
     { "include": "#inline-python" },
     { "include": "#inline-sh" },
     { "include": "#inline-rust" },
@@ -44,6 +50,98 @@
       "end": "\\*/",
       "endCaptures": {
         "0": { "name": "punctuation.definition.comment.end.asdf" }
+      }
+    },
+
+    "inline-python-heredoc": {
+      "comment": "Python block with heredoc or symmetric-symbol delimiter: python @ EOF … EOF  or  python @ --- … ---",
+      "name": "meta.embedded.block.python.asdf",
+      "begin": "\\b(python)\\s*(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\3\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.python",
+      "patterns": [{ "include": "source.python" }]
+    },
+    "inline-rust-heredoc": {
+      "comment": "Rust block with heredoc or symmetric-symbol delimiter",
+      "name": "meta.embedded.block.rust.asdf",
+      "begin": "\\b(rust)\\s*(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\3\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.rust",
+      "patterns": [{ "include": "source.rust" }]
+    },
+    "inline-js-heredoc": {
+      "comment": "JavaScript block with heredoc or symmetric-symbol delimiter",
+      "name": "meta.embedded.block.js.asdf",
+      "begin": "\\b(js|javascript)\\s*(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\3\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.js",
+      "patterns": [{ "include": "source.js" }]
+    },
+    "inline-ts-heredoc": {
+      "comment": "TypeScript block with heredoc or symmetric-symbol delimiter",
+      "name": "meta.embedded.block.ts.asdf",
+      "begin": "\\b(ts|typescript)\\s*(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\3\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      },
+      "contentName": "source.ts",
+      "patterns": [{ "include": "source.ts" }]
+    },
+    "inline-sh-heredoc": {
+      "comment": "Shell block with heredoc or symmetric-symbol delimiter. No embedded grammar — shell grammars break end-delimiter detection.",
+      "name": "meta.embedded.block.shell.asdf",
+      "begin": "\\b(sh)\\s*(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "entity.name.tag.backend.asdf" },
+        "2": { "name": "keyword.operator.at.asdf" },
+        "3": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\3\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
+      }
+    },
+    "inline-generic-heredoc": {
+      "comment": "Generic block with heredoc or symmetric-symbol delimiter (unknown backend)",
+      "name": "meta.embedded.block.generic.asdf",
+      "begin": "(@)\\s*([A-Za-z_][A-Za-z0-9_]*|[^\\s\\{\\}\\[\\]\\(\\)<>A-Za-z0-9_]{2,})\\s*$",
+      "beginCaptures": {
+        "1": { "name": "keyword.operator.at.asdf" },
+        "2": { "name": "punctuation.definition.template.begin.asdf" }
+      },
+      "end": "^\\2\\s*$",
+      "endCaptures": {
+        "0": { "name": "punctuation.definition.template.end.asdf" }
       }
     },
 

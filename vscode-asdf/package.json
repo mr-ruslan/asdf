@@ -10,6 +10,10 @@
   "categories": [
     "Programming Languages"
   ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:asdf"
+  ],
   "contributes": {
     "languages": [
       {
@@ -21,6 +25,7 @@
         "extensions": [
           ".asdf"
         ],
+        "firstLine": "^#\\s*!?asdf\\b",
         "configuration": "./language-configuration.json"
       }
     ],
