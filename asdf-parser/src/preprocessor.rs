@@ -101,7 +101,7 @@ pub fn preprocess(src: &str) -> Result<PreprocessResult, PreprocessError> {
 
             match content_src.find(end_flag.as_str()) {
                 Some(end_pos) => {
-                    let content = content_src[..end_pos].to_owned();
+                    let content = dedent(&content_src[..end_pos]);
                     let n = inline_blocks.len();
                     inline_blocks.push(InlineBlock {
                         content,
@@ -184,6 +184,28 @@ fn compute_end_flag(start_flag: &str) -> String {
     format!("{mirrored}{id_part}")
 }
 
+/// Remove the maximum common leading whitespace from every line in `s`.
+///
+/// Only non-empty lines (those containing at least one non-whitespace character)
+/// are considered when computing the minimum indentation.  Empty and
+/// whitespace-only lines are truncated to the minimum indent length (or left
+/// empty if they are shorter).
+fn dedent(s: &str) -> String {
+    let min_indent = s
+        .split('\n')
+        .filter(|l| l.chars().any(|c| !c.is_whitespace()))
+        .map(|l| l.bytes().take_while(|&b| b == b' ' || b == b'\t').count())
+        .min()
+        .unwrap_or(0);
+    if min_indent == 0 {
+        return s.to_owned();
+    }
+    s.split('\n')
+        .map(|l| &l[min_indent.min(l.len())..])
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Mirror a bracket character; return the character unchanged for non-brackets.
 #[inline]
 fn mirror_bracket(c: char) -> char {
@@ -244,7 +266,7 @@ mod tests {
         assert_eq!(res.inline_blocks.len(), 1);
         assert_eq!(res.inline_blocks[0].start_flag, "{:");
         assert_eq!(res.inline_blocks[0].end_flag, ":}");
-        assert_eq!(res.inline_blocks[0].content, "\n    echo hello\n");
+        assert_eq!(res.inline_blocks[0].content, "\necho hello\n");
     }
 
     #[test]
@@ -254,7 +276,7 @@ mod tests {
         assert_eq!(res.source, "fragment f = python @ __inline_0");
         assert_eq!(res.inline_blocks[0].start_flag, "name>{:+");
         assert_eq!(res.inline_blocks[0].end_flag, "+:}<name");
-        assert_eq!(res.inline_blocks[0].content, "\n    pass\n");
+        assert_eq!(res.inline_blocks[0].content, "\npass\n");
     }
 
     #[test]
@@ -263,8 +285,8 @@ mod tests {
         let res = preprocess(src).unwrap();
         assert_eq!(res.source, "a @ __inline_0 b @ __inline_1");
         assert_eq!(res.inline_blocks.len(), 2);
-        assert_eq!(res.inline_blocks[0].content, " foo ");
-        assert_eq!(res.inline_blocks[1].content, " bar ");
+        assert_eq!(res.inline_blocks[0].content, "foo ");
+        assert_eq!(res.inline_blocks[1].content, "bar ");
     }
 
     #[test]
@@ -283,7 +305,7 @@ mod tests {
         assert_eq!(res.source, "x @ __inline_0 y");
         assert_eq!(res.inline_blocks[0].start_flag, "EOF");
         assert_eq!(res.inline_blocks[0].end_flag, "EOF");
-        assert_eq!(res.inline_blocks[0].content, "\n    body\n");
+        assert_eq!(res.inline_blocks[0].content, "\nbody\n");
     }
 
     #[test]
@@ -294,7 +316,7 @@ mod tests {
         let res = preprocess(src).unwrap();
         assert_eq!(
             res.inline_blocks[0].content,
-            "\n    curl -sf \"http://host/health\" | jq '.status'\n"
+            "\ncurl -sf \"http://host/health\" | jq '.status'\n"
         );
     }
 
@@ -303,7 +325,7 @@ mod tests {
         let src = "code: sh @ {:\n    echo user@host\n:}";
         let res = preprocess(src).unwrap();
         // The @ inside the content is consumed as part of the block.
-        assert_eq!(res.inline_blocks[0].content, "\n    echo user@host\n");
+        assert_eq!(res.inline_blocks[0].content, "\necho user@host\n");
         assert_eq!(res.source, "code: sh @ __inline_0");
     }
 
@@ -342,7 +364,7 @@ mod tests {
         let src = "description: @ {:\n    multiline\n    text\n:}";
         let res = preprocess(src).unwrap();
         assert_eq!(res.source, "description: @ __inline_0");
-        assert_eq!(res.inline_blocks[0].content, "\n    multiline\n    text\n");
+        assert_eq!(res.inline_blocks[0].content, "\nmultiline\ntext\n");
     }
 
     // --- proptest ---

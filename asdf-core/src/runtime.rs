@@ -42,12 +42,21 @@ use crate::stream::{StreamNode, StreamRef, StreamValue};
 
 /// Trait implemented by the planner crate. Kept sync to avoid `dyn async fn`.
 pub trait PlannerInterface: Send + Sync {
+    /// Produce a plan that, when executed, should bring the system from
+    /// `snapshot` into a state that satisfies `goal`.
+    ///
+    /// `ops` is the complete set of operations available in the model —
+    /// the planner filters internally for effect-bearing candidates and
+    /// searches for probe operations (those with `status_outputs`) among all.
+    ///
+    /// Returns `None` when no plan can be found, `Some(Plan::empty())` when
+    /// the goal is already satisfied.
     fn plan(
         &self,
         snapshot: HashMap<String, StatusValue>,
         goal: &crate::model::GoalDef,
         ops: &[Arc<OperationDef>],
-    ) -> Option<Vec<QPath>>;
+    ) -> Option<crate::plan::Plan>;
 }
 
 // ---------------------------------------------------------------------------
@@ -567,16 +576,17 @@ impl Interpreter {
             };
             let goal_def = goal_def.clone();
 
-            let ops_with_effects: Vec<Arc<OperationDef>> = instance
+            // Pass ALL local ops — the planner filters for effect-bearing
+            // candidates internally and searches for probe ops among the rest.
+            let all_ops: Vec<Arc<OperationDef>> = instance
                 .scope
                 .local_operations()
-                .filter(|(_, op)| op.has_effects())
                 .map(|(_, op)| Arc::clone(op))
                 .collect();
 
             let handle = tokio::spawn(run_goal_monitor(
                 goal_def,
-                ops_with_effects,
+                all_ops,
                 Arc::clone(&instance.status),
                 Arc::clone(&instance.scope),
                 Arc::clone(&self.planner),
@@ -776,7 +786,7 @@ async fn propagate_stream_distinct(
 #[allow(clippy::too_many_arguments)]
 async fn run_goal_monitor(
     goal: crate::model::GoalDef,
-    ops_with_effects: Vec<Arc<OperationDef>>,
+    all_ops: Vec<Arc<OperationDef>>,
     status: Arc<StatusState>,
     scope: Arc<Scope>,
     planner: Arc<dyn PlannerInterface>,
@@ -792,58 +802,115 @@ async fn run_goal_monitor(
 
     let mut pos = status.event_head().latest();
 
+    // Operations that have been tried during the current recovery session
+    // without achieving the goal. Excluded from planning until the goal is
+    // satisfied (external fix) or an external status change resets the session.
+    let mut exhausted: HashSet<String> = HashSet::new();
+
     loop {
         if stopped.load(Ordering::Acquire) {
             break;
         }
 
         let snap = status.snapshot();
-        if !goal.is_satisfied(&snap) {
-            debug!(goal = %goal.name, "goal violated — planning");
+        if goal.is_satisfied(&snap) {
+            // Goal restored — reset escalation state for the next violation.
+            if !exhausted.is_empty() {
+                debug!(goal = %goal.name, "goal satisfied — clearing exhausted op set");
+                exhausted.clear();
+            }
+        } else {
+            debug!(goal = %goal.name, excluded = exhausted.len(), "goal violated — planning");
 
-            match planner.plan(snap, &goal, &ops_with_effects) {
+            // Offer the planner only ops that haven't already been tried and
+            // confirmed ineffective in this recovery session.
+            let available: Vec<Arc<OperationDef>> = all_ops
+                .iter()
+                .filter(|op| !exhausted.contains(&op.key()))
+                .cloned()
+                .collect();
+
+            match planner.plan(snap, &goal, &available) {
                 None => {
-                    warn!(goal = %goal.name, "no plan found");
+                    if exhausted.is_empty() {
+                        warn!(goal = %goal.name, "no plan found");
+                    } else {
+                        warn!(
+                            goal = %goal.name,
+                            tried = ?exhausted.iter().collect::<Vec<_>>(),
+                            "goal unreachable — all options exhausted, waiting for external change"
+                        );
+                    }
+                    // Don't spin: fall through to the event-wait below so we
+                    // block until something in the system changes externally.
                 }
                 Some(plan) => {
-                    debug!(goal = %goal.name, steps = plan.len(), "executing plan");
-                    for op_path in &plan {
-                        if stopped.load(Ordering::Acquire) {
-                            break;
-                        }
-                        let Some(op) = scope.resolve_operation(op_path) else {
-                            warn!(path = %op_path.join("."), "plan op not found in scope");
-                            continue;
-                        };
+                    debug!(
+                        goal = %goal.name,
+                        stages = plan.stages.len(),
+                        ops = plan.total_ops(),
+                        "executing plan"
+                    );
+                    'stages: for stage in &plan.stages {
+                        for op in &stage.ops {
+                            if stopped.load(Ordering::Acquire) {
+                                break 'stages;
+                            }
 
-                        // Build a minimal context for goal-monitor execution.
-                        let (phase_tx, _phase_rx) = watch::channel(ProcessPhase::Idle);
-                        let ctx = ProcessContext {
-                            scope: Arc::clone(&scope),
-                            status: Arc::clone(&status),
-                            executor: Arc::clone(&executor),
-                            stopped: Arc::clone(&stopped),
-                            stop_notify: Arc::clone(&stop_notify),
-                            output_log: Arc::clone(&output_log),
-                            phase_tx: Arc::new(phase_tx),
-                            stream_seq: Arc::clone(&stream_seq),
-                            cached_outputs: Arc::clone(&cached_outputs),
-                            model_name: model_name.clone(),
-                        };
+                            // Build a minimal context for goal-monitor execution.
+                            let (phase_tx, _phase_rx) = watch::channel(ProcessPhase::Idle);
+                            let ctx = ProcessContext {
+                                scope: Arc::clone(&scope),
+                                status: Arc::clone(&status),
+                                executor: Arc::clone(&executor),
+                                stopped: Arc::clone(&stopped),
+                                stop_notify: Arc::clone(&stop_notify),
+                                output_log: Arc::clone(&output_log),
+                                phase_tx: Arc::new(phase_tx),
+                                stream_seq: Arc::clone(&stream_seq),
+                                cached_outputs: Arc::clone(&cached_outputs),
+                                model_name: model_name.clone(),
+                            };
 
-                        let result = crate::process::run_operation_pub(&op, &ctx).await;
-                        for (key, val) in &result.effects {
-                            if let Err(e) = status.set(key, val.clone()) {
-                                warn!(%e, "goal monitor: failed to apply effect");
+                            let result = crate::process::run_operation_pub(op, &ctx).await;
+                            for (key, val) in &result.effects {
+                                if let Err(e) = status.set(key, val.clone()) {
+                                    warn!(%e, "goal monitor: failed to apply effect");
+                                }
+                            }
+                            if !result.stdout.is_empty() {
+                                let mut log = output_log.lock().await;
+                                for line in result.stdout.lines() {
+                                    if log.len() >= 200 {
+                                        log.pop_front();
+                                    }
+                                    log.push_back(line.to_owned());
+                                }
                             }
                         }
-                        if !result.stdout.is_empty() {
-                            let mut log = output_log.lock().await;
-                            for line in result.stdout.lines() {
-                                if log.len() >= 200 {
-                                    log.pop_front();
+
+                        // After a probe stage, re-check the goal: the probe may have
+                        // confirmed it is already satisfied, making remaining stages unnecessary.
+                        if stage.is_probe && goal.is_satisfied(&status.snapshot()) {
+                            debug!(goal = %goal.name, "goal satisfied after probe stage — stopping plan");
+                            break 'stages;
+                        }
+                    }
+
+                    // If the goal is still violated after executing the full plan,
+                    // the action ops we ran didn't help. Exclude them from the next
+                    // planning attempt so the planner escalates to alternatives.
+                    if !goal.is_satisfied(&status.snapshot()) {
+                        for stage in &plan.stages {
+                            if !stage.is_probe {
+                                for op in &stage.ops {
+                                    debug!(
+                                        goal = %goal.name,
+                                        op = %op.key(),
+                                        "op did not achieve goal — excluding from next plan"
+                                    );
+                                    exhausted.insert(op.key());
                                 }
-                                log.push_back(line.to_owned());
                             }
                         }
                     }

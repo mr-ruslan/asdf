@@ -101,6 +101,25 @@ impl OperationDef {
         !self.effects.is_empty()
     }
 
+    /// Returns true if this operation has at least one *explicitly declared*
+    /// effect — i.e. an `effect: { status -> value }` entry whose target is
+    /// **not** synthesised from an `out: [&status]` status output.
+    ///
+    /// The loader auto-converts every `status_output` path into an indefinite
+    /// `EffectEntry` so the planner can reason about reachable states, but
+    /// those synthetic entries should not make a pure probe operation (one with
+    /// only `out: [&status]`) appear as an actionable planning candidate.
+    /// Operations that only measure and report state (probes) should be
+    /// injected *after* an uncertain action, not chosen instead of one.
+    pub fn has_explicit_effects(&self) -> bool {
+        use std::collections::HashSet;
+        let probe_targets: HashSet<String> =
+            self.status_outputs.iter().map(|p| p.join(".")).collect();
+        self.effects
+            .iter()
+            .any(|e| !probe_targets.contains(&e.target.join(".")))
+    }
+
     /// Flat key for use in maps (dot-joined path).
     pub fn key(&self) -> String {
         self.name.join(".")

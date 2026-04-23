@@ -30,7 +30,14 @@ model adaptive_monitor {
         code: python @ {:
             ()
             import random
-            return random.random() > 0.2
+            if not hasattr(__fn__, 'result'):
+                __fn__.result = True
+            if not __fn__.result:
+                __fn__.result = random.random() > 0.5
+            else:
+                __fn__.result = random.random() > 0.2
+            print(f"check: {__fn__.result}")
+            return __fn__.result
         :}
     }
 

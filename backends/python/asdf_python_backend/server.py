@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 from .cache import NamedValueCache, ValueCache
 from .exceptions import Abort
-from .inline import exec_inline
+from .inline import compile_inline, exec_inline
 from .proto import executor_pb2 as pb
 from .proto import executor_pb2_grpc as rpc
 from .registry import get_function
@@ -71,8 +71,8 @@ class _ExecutorServicer(rpc.ExecutorServicer):
     def __init__(self, session_ttl: int = _DEFAULT_SESSION_TTL) -> None:
         self._cache = ValueCache()
         self._named_cache = NamedValueCache()
-        # code_id → inline code string
-        self._code_registry: dict[str, str] = {}
+        # code_id → compiled callable (kwargs -> (result, stdout))
+        self._code_registry: dict[str, object] = {}
         # session_id → expires_at (monotonic)
         self._sessions: dict[str, float] = {}
         self._session_ttl = session_ttl
@@ -164,7 +164,11 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         else:
             # Backward-compat fallback: random suffix
             code_id = f"{request.session_id}_{uuid.uuid4().hex[:8]}"
-        self._code_registry[code_id] = request.code
+        try:
+            self._code_registry[code_id] = compile_inline(request.code)
+        except ValueError as exc:
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            return pb.RegisterResponse()
         logger.info("register  code_id=%s", code_id)
         return pb.RegisterResponse(code_id=code_id)
 
@@ -192,7 +196,10 @@ class _ExecutorServicer(rpc.ExecutorServicer):
                 return pb.ExecutionResult()
 
         try:
-            if code is not None:
+            if callable(code):
+                # Compiled fragment — call cached function object directly.
+                result, stdout = code(kwargs)
+            elif code is not None:
                 result, stdout = exec_inline(code, kwargs)
             else:
                 result = func(**kwargs)
@@ -239,7 +246,10 @@ class _ExecutorServicer(rpc.ExecutorServicer):
 
         try:
             if code is not None:
-                result, stdout = exec_inline(code, kwargs)
+                if callable(code):
+                    result, stdout = code(kwargs)
+                else:
+                    result, stdout = exec_inline(code, kwargs)
                 outputs, cache_ids, cached_uris = self._convert_selective(result, request)
                 logger.info("return   code_id=%s %s", label, self._fmt_outputs(outputs, cached_uris, stdout))
                 yield pb.ExecutionOutput(
@@ -301,17 +311,21 @@ class _ExecutorServicer(rpc.ExecutorServicer):
         self,
         request: pb.ExecutionRequest,
         context: grpc.ServicerContext,
-    ) -> tuple[str | None, str | None]:
-        """Return (code_string, label) or (None, label) for references.
+    ) -> tuple[object, str | None]:
+        """Return (callable_or_code, label).
+
+        - FRAGMENT: returns (compiled_fn, uri) — fn(kwargs) -> (result, stdout)
+        - INLINE:   returns (code_str, label) — exec_inline called at call site
+        - other:    returns (None, uri) — named function via get_function()
 
         Returns (None, None) if the context has been aborted.
         """
         if request.source_type == _FRAGMENT:
-            code = self._code_registry.get(request.uri)
-            if code is None:
+            fn = self._code_registry.get(request.uri)
+            if fn is None:
                 context.abort(grpc.StatusCode.NOT_FOUND, f"code_id not registered: {request.uri!r}")
                 return None, None
-            return code, request.uri
+            return fn, request.uri
         if request.source_type == _INLINE:
             label = f"inline:{hash(request.uri) & 0xFFFF:04x}"
             return request.uri, label

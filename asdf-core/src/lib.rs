@@ -2,6 +2,7 @@ pub mod error;
 pub mod import;
 pub mod model;
 pub mod operation;
+pub mod plan;
 pub mod process;
 pub mod runtime;
 pub mod scope;

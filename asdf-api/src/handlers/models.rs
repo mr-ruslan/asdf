@@ -242,7 +242,8 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
                 .collect(),
             code: op.code.as_ref().map(|c| match c {
                 CodeRef::Inline { backend, code } => {
-                    format!("{backend} @ {{:\n{code}\n:}}")
+                    let indented = crate::generator::indent_inline_code(code);
+                    format!("{backend} @ {{:\n{indented}\n:}}")
                 }
                 CodeRef::BackendUri { backend, uri } => format!("{backend}: \"{uri}\""),
                 CodeRef::Named(n) => n.clone(),

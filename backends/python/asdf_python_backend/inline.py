@@ -9,9 +9,66 @@ import io
 import re
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from .exceptions import Abort
+
+
+def compile_inline(code: str) -> "Callable[[dict[str, Any]], tuple[Any, str]]":
+    """Compile an inline code block once and return a reusable callable.
+
+    The returned callable takes a ``kwargs`` dict and returns ``(result, stdout)``,
+    identical to :func:`exec_inline`.  Because the compiled ``__fn__`` object is
+    retained, attributes set on it (e.g. ``__fn__.count``) persist across calls.
+
+    Raises
+    ------
+    ValueError:
+        If the code block is empty, the signature cannot be parsed, or the body
+        has a syntax error.
+    """
+    lines = [ln for ln in code.splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("inline code block is empty")
+
+    sig_line = lines[0].strip()
+    body_lines = lines[1:]
+
+    arg_names = _parse_signature(sig_line)
+
+    body_src = "\n".join(body_lines) if body_lines else "    pass"
+    indented = _reindent(body_src, 4)
+    params = ", ".join(arg_names)
+    func_src = f"def __fn__({params}):\n{indented}\n"
+
+    asdf_stub = types.ModuleType("asdf")
+    asdf_stub.Abort = Abort  # type: ignore[attr-defined]
+
+    safe_globals: dict[str, Any] = {
+        "__builtins__": __builtins__,
+        "Abort": Abort,
+        "asdf": asdf_stub,
+    }
+
+    try:
+        compiled = compile(func_src, "<inline>", "exec")
+        exec(compiled, safe_globals)  # noqa: S102
+    except SyntaxError as exc:
+        raise ValueError(f"syntax error in inline code: {exc}") from exc
+
+    fn = safe_globals["__fn__"]
+
+    def _call(kwargs: dict[str, Any]) -> tuple[Any, str]:
+        buf = io.StringIO()
+        call_kwargs = {k: v for k, v in kwargs.items() if k in arg_names}
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            result = fn(**call_kwargs)
+        return result, buf.getvalue()
+
+    return _call
 
 
 def exec_inline(
@@ -133,13 +190,17 @@ def _parse_signature(sig_line: str) -> list[str]:
 
 
 def _reindent(src: str, spaces: int) -> str:
-    """Re-indent ``src`` so every line has at least ``spaces`` leading spaces."""
+    """Re-indent ``src`` to ``spaces`` leading spaces, preserving relative indentation."""
     prefix = " " * spaces
+    lines = src.splitlines()
+    min_indent = min(
+        (len(l) - len(l.lstrip()) for l in lines if l.strip()),
+        default=0,
+    )
     result_lines = []
-    for line in src.splitlines():
-        stripped = line.lstrip()
-        if not stripped:
+    for line in lines:
+        if not line.strip():
             result_lines.append("")
         else:
-            result_lines.append(prefix + stripped)
+            result_lines.append(prefix + line[min_indent:])
     return "\n".join(result_lines) if result_lines else prefix + "pass"

@@ -94,7 +94,7 @@ use asdf_api::{ApiConfig, ApiServer};
 use asdf_core::runtime::Interpreter;
 use asdf_executor::{core_impl::SharedExecutor, executor::BackendExecutor};
 use asdf_parser::{loader, parser, preprocessor};
-use asdf_planner::planner::SimplePlanner;
+use asdf_planner::SmartPlanner;
 
 use config::AsdfConfig;
 
@@ -248,7 +248,7 @@ async fn main() -> anyhow::Result<()> {
     let executor = Arc::new(SharedExecutor::new(backend_executor));
 
     // 5. Create interpreter
-    let mut interpreter = Interpreter::with_executor(all_defs, Arc::new(SimplePlanner), executor)
+    let mut interpreter = Interpreter::with_executor(all_defs, Arc::new(SmartPlanner::new()), executor)
         .context("failed to create interpreter")?;
     for (model_name, path) in model_source_files {
         interpreter.set_source_file(&model_name, path);

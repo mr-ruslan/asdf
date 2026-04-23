@@ -296,13 +296,29 @@ fn fmt_effects(effects: &[EffectEntry], status_tys: &HashMap<String, StatusType>
 fn fmt_code(code: &CodeRef) -> String {
     match code {
         CodeRef::Inline { backend, code } => {
-            format!("{backend} @ {{:\n{code}\n:}}")
+            let indented = indent_inline_code(code);
+            format!("{backend} @ {{:\n{indented}\n:}}")
         }
         CodeRef::BackendUri { backend, uri } => {
             format!("{backend}: \"{uri}\"")
         }
         CodeRef::Named(backend) => backend.clone(),
     }
+}
+
+/// Indent each non-empty line of dedented inline code by 4 spaces.
+pub fn indent_inline_code(code: &str) -> String {
+    code.trim_matches('\n')
+        .split('\n')
+        .map(|l| {
+            if l.trim().is_empty() {
+                String::new()
+            } else {
+                format!("    {l}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // ---------------------------------------------------------------------------
