@@ -77,6 +77,12 @@ pub struct ModelInstance {
     /// Incremented whenever any stream value changes — WS subscribes to this
     /// instead of the status event chain so stream-only updates push immediately.
     pub stream_seq: Arc<watch::Sender<u64>>,
+    /// Incremented whenever any process changes phase — WS subscribes to push
+    /// process-phase events without waiting for a status or stream change.
+    pub process_seq: Arc<watch::Sender<u64>>,
+    /// Incremented whenever new stdout lines are appended to output_log — WS
+    /// subscribes to push output_log updates not accompanied by other changes.
+    pub output_seq: Arc<watch::Sender<u64>>,
     /// Live process phase receivers keyed by process name.
     pub process_phases: HashMap<String, watch::Receiver<ProcessPhase>>,
     /// Per-operation output cache settings: op_name → set of output names to request as backend ref.
@@ -154,6 +160,16 @@ impl ModelInstance {
     /// Subscribe to stream-change notifications.
     pub fn stream_seq_rx(&self) -> watch::Receiver<u64> {
         self.stream_seq.subscribe()
+    }
+
+    /// Subscribe to process-phase-change notifications.
+    pub fn process_seq_rx(&self) -> watch::Receiver<u64> {
+        self.process_seq.subscribe()
+    }
+
+    /// Subscribe to output-log-change notifications.
+    pub fn output_seq_rx(&self) -> watch::Receiver<u64> {
+        self.output_seq.subscribe()
     }
 
     /// Mark or unmark a specific operation output for backend-side caching.
@@ -479,6 +495,8 @@ impl Interpreter {
 
         // --- Wire stream bindings ---
         let stream_seq = Arc::new(watch::channel(0u64).0);
+        let process_seq = Arc::new(watch::channel(0u64).0);
+        let output_seq = Arc::new(watch::channel(0u64).0);
         let local_value_cache = Arc::new(tokio::sync::Mutex::new(
             HashMap::<String, StreamValue>::new(),
         ));
@@ -503,6 +521,8 @@ impl Interpreter {
             stop_notify,
             output_log,
             stream_seq,
+            process_seq,
+            output_seq,
             cached_outputs: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             local_value_cache,
             stream_name_remap: Arc::new(std::sync::RwLock::new(HashMap::new())),
@@ -559,6 +579,8 @@ impl Interpreter {
                 output_log: Arc::clone(&instance.output_log),
                 phase_tx: Arc::new(phase_tx),
                 stream_seq: Arc::clone(&instance.stream_seq),
+                process_seq: Arc::clone(&instance.process_seq),
+                output_seq: Arc::clone(&instance.output_seq),
                 cached_outputs: Arc::clone(&instance.cached_outputs),
                 model_name: model_name.to_owned(),
             };
@@ -595,6 +617,8 @@ impl Interpreter {
                 Arc::clone(&stopped),
                 Arc::clone(&stop_notify),
                 Arc::clone(&instance.stream_seq),
+                Arc::clone(&instance.process_seq),
+                Arc::clone(&instance.output_seq),
                 Arc::clone(&instance.cached_outputs),
                 model_name.to_owned(),
             ));
@@ -611,6 +635,8 @@ impl Interpreter {
             stop_notify: Arc::clone(&stop_notify),
             output_log: Arc::clone(&instance.output_log),
             stream_seq: Arc::clone(&instance.stream_seq),
+            process_seq: Arc::clone(&instance.process_seq),
+            output_seq: Arc::clone(&instance.output_seq),
             cached_outputs: Arc::clone(&instance.cached_outputs),
             local_value_cache: Arc::clone(&instance.local_value_cache),
             stream_name_remap: Arc::clone(&instance.stream_name_remap),
@@ -795,6 +821,8 @@ async fn run_goal_monitor(
     stopped: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
     stream_seq: Arc<watch::Sender<u64>>,
+    process_seq: Arc<watch::Sender<u64>>,
+    output_seq: Arc<watch::Sender<u64>>,
     cached_outputs: Arc<tokio::sync::RwLock<HashMap<String, HashSet<String>>>>,
     model_name: String,
 ) {
@@ -816,11 +844,11 @@ async fn run_goal_monitor(
         if goal.is_satisfied(&snap) {
             // Goal restored — reset escalation state for the next violation.
             if !exhausted.is_empty() {
-                debug!(goal = %goal.name, "goal satisfied — clearing exhausted op set");
+                info!(target: "asdf_core", goal = %goal.name, "goal satisfied");
                 exhausted.clear();
             }
         } else {
-            debug!(goal = %goal.name, excluded = exhausted.len(), "goal violated — planning");
+            info!(target: "asdf_core", goal = %goal.name, excluded = exhausted.len(), "goal violated — planning");
 
             // Offer the planner only ops that haven't already been tried and
             // confirmed ineffective in this recovery session.
@@ -845,7 +873,8 @@ async fn run_goal_monitor(
                     // block until something in the system changes externally.
                 }
                 Some(plan) => {
-                    debug!(
+                    info!(
+                        target: "asdf_core",
                         goal = %goal.name,
                         stages = plan.stages.len(),
                         ops = plan.total_ops(),
@@ -868,15 +897,17 @@ async fn run_goal_monitor(
                                 output_log: Arc::clone(&output_log),
                                 phase_tx: Arc::new(phase_tx),
                                 stream_seq: Arc::clone(&stream_seq),
+                                process_seq: Arc::clone(&process_seq),
+                                output_seq: Arc::clone(&output_seq),
                                 cached_outputs: Arc::clone(&cached_outputs),
                                 model_name: model_name.clone(),
                             };
 
                             let result = crate::process::run_operation_pub(op, &ctx).await;
-                            for (key, val) in &result.effects {
-                                if let Err(e) = status.set(key, val.clone()) {
-                                    warn!(%e, "goal monitor: failed to apply effect");
-                                }
+                            crate::process::apply_effects(&result, &status);
+                            crate::process::apply_outputs(&result, &scope, &status);
+                            if !result.outputs.is_empty() {
+                                stream_seq.send_modify(|v| *v = v.wrapping_add(1));
                             }
                             if !result.stdout.is_empty() {
                                 let mut log = output_log.lock().await;
@@ -886,13 +917,15 @@ async fn run_goal_monitor(
                                     }
                                     log.push_back(line.to_owned());
                                 }
+                                drop(log);
+                                output_seq.send_modify(|v| *v = v.wrapping_add(1));
                             }
                         }
 
                         // After a probe stage, re-check the goal: the probe may have
                         // confirmed it is already satisfied, making remaining stages unnecessary.
                         if stage.is_probe && goal.is_satisfied(&status.snapshot()) {
-                            debug!(goal = %goal.name, "goal satisfied after probe stage — stopping plan");
+                            info!(target: "asdf_core", goal = %goal.name, "goal satisfied after probe stage — stopping plan");
                             break 'stages;
                         }
                     }

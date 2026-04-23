@@ -12,6 +12,8 @@ pub mod state;
 pub use config::ApiConfig;
 pub use state::{AppState, new_app_state};
 
+use std::net::SocketAddr;
+
 use anyhow::Context;
 use tracing::info;
 
@@ -50,7 +52,12 @@ impl ApiServer {
             .await
             .with_context(|| format!("failed to bind to {addr}"))?;
 
-        info!("ASDF web UI → http://{addr}");
-        axum::serve(listener, router).await.context("server error")
+        info!(target: "asdf_api", %addr, "server listening");
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .context("server error")
     }
 }

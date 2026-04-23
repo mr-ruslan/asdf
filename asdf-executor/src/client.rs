@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tokio_stream::Stream;
 use tonic::transport::Channel;
-use tracing::debug;
 use uuid::Uuid;
 
 use crate::cache::BackendCache;
@@ -149,10 +148,10 @@ impl BackendClient {
         let live_values: Arc<Mutex<HashMap<String, ValueTtlEntry>>> =
             Arc::new(Mutex::new(HashMap::new()));
 
-        debug!(
+        tracing::info!(
+            target: "asdf_executor",
             schemes = ?info.schemes,
             version = %info.runtime_version,
-            session_id = %session_id,
             "backend connected"
         );
 
@@ -166,7 +165,7 @@ impl BackendClient {
                 .await?
                 .into_inner();
             let granted_ttl = create_resp.ttl_seconds;
-            debug!(ttl = granted_ttl, "session created");
+            tracing::info!(target: "asdf_executor", session_id = %session_id, ttl = granted_ttl, "session created");
 
             // Spawn session prolongation task — clones the channel (cheap).
             let mut prolong_inner = inner.clone();
@@ -222,7 +221,7 @@ impl BackendClient {
             }))
             .await?
             .into_inner();
-        debug!(code_id = %resp.code_id, "code block registered");
+        tracing::info!(target: "asdf_executor", op = %cache_key, code_id = %resp.code_id, "code registered");
         self.code_registry.insert(cache_key, resp.code_id.clone());
         Ok(resp.code_id)
     }
@@ -364,6 +363,7 @@ impl BackendClient {
                 session_id: self.session_id.clone(),
             }))
             .await?;
+        tracing::info!(target: "asdf_executor", session_id = %self.session_id, "session destroyed");
         Ok(())
     }
 }
@@ -385,12 +385,11 @@ async fn prolong_session_loop(
             session_id: session_id.clone(),
             ttl_seconds: ttl,
         };
-        if inner
-            .prolong_session(tonic::Request::new(req))
-            .await
-            .is_err()
-        {
-            break;
+        match inner.prolong_session(tonic::Request::new(req)).await {
+            Ok(_) => {
+                tracing::info!(target: "asdf_executor", session_id = %session_id, ttl, "session prolonged");
+            }
+            Err(_) => break,
         }
     }
 }

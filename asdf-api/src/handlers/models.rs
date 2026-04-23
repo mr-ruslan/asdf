@@ -1611,9 +1611,15 @@ pub async fn start_model(
     Json(body): Json<StartBody>,
 ) -> impl IntoResponse {
     let task = body.task.unwrap_or_else(|| "default".to_owned());
-    let mut interp = state.interpreter.write().await;
-    match interp.start(&name, &task).await {
-        Ok(_) => (StatusCode::OK, Json(json!({"ok": true, "task": task}))).into_response(),
+    let result = {
+        let mut interp = state.interpreter.write().await;
+        interp.start(&name, &task).await
+    };
+    match result {
+        Ok(_) => {
+            state.notify_instance_changed();
+            (StatusCode::OK, Json(json!({"ok": true, "task": task}))).into_response()
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": e.to_string()})),
@@ -1627,8 +1633,12 @@ pub async fn stop_model(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    let mut interp = state.interpreter.write().await;
-    if interp.stop_model(&name) {
+    let stopped = {
+        let mut interp = state.interpreter.write().await;
+        interp.stop_model(&name)
+    };
+    if stopped {
+        state.notify_instance_changed();
         (StatusCode::OK, Json(json!({"ok": true}))).into_response()
     } else {
         (

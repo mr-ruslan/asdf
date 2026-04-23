@@ -35,7 +35,8 @@ The runtime core -- reactive engine, planner, process scheduler, and executor co
 | **Serialization** | Protocol Buffers (executor), JSON (API) | Protobuf for efficient backend communication; JSON for developer-facing API |
 | **Planner Core** | Custom (GOAP-inspired A*) | Domain-specific: searches operation-effect graph to satisfy status goals |
 | **Plugin System** | Binary executables + IPC protocol | User-supplied plugins extend built-in planner mechanisms |
-| **Configuration** | TOML | Runtime config: server host/port, log level, backend registration |
+| **Configuration** | TOML | Runtime config: `[server]`, `[log.server/executor/runtime]`, `[[backends]]` |
+| **Logging** | tracing + tracing-subscriber | Three-channel structured logging: server (HTTP/WS), executor (sessions/gRPC), runtime (ops/planner) |
 | **CLI Arg Parsing** | [clap](https://docs.rs/clap/) v4 (derive) | `FILES...`, `--task`, `--model`, `--no-repl`, `--host`, `--port`, `--config` |
 | **REPL** | [rustyline](https://docs.rs/rustyline/) v14 | Readline editing, history, `/command` dispatch |
 | **Async stream utils** | [futures-util](https://docs.rs/futures-util/) | `SinkExt`/`StreamExt` for WebSocket send/receive loop |
@@ -261,8 +262,8 @@ cargo test --workspace
 # Run the CLI with a specific task
 cargo run -p asdf-cli -- run model.asdf --task full_monitoring
 
-# Run the API server
-cargo run -p asdf-api -- --config config.toml
+# Run with server disabled (CLI only)
+cargo run -p asdf-cli -- model.asdf --no-repl
 
 # Generate docs
 mdbook build docs/

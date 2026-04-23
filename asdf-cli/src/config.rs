@@ -34,6 +34,13 @@ pub struct BackendEntry {
 pub struct ServerConfig {
     pub host: String,
     pub port: u16,
+    /// Set to `false` to disable the HTTP/WebSocket server (CLI-only mode).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for ServerConfig {
@@ -41,29 +48,42 @@ impl Default for ServerConfig {
         Self {
             host: "127.0.0.1".to_owned(),
             port: 7070,
+            enabled: true,
         }
     }
 }
 
+/// Per-channel log settings (level + optional output file).
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LogConfig {
+pub struct LogChannelConfig {
+    /// Minimum log level: `"error"`, `"warn"`, `"info"`, `"debug"`, `"trace"`.
     pub level: String,
-    /// If set, HTTP/WebSocket access events are also written to this file.
+    /// If set, events for this channel are also written to this file path.
     #[serde(default)]
-    pub web_file: Option<String>,
-    /// If set, model/operation/process events are also written to this file.
-    #[serde(default)]
-    pub model_file: Option<String>,
+    pub file: Option<String>,
 }
 
-impl Default for LogConfig {
+impl Default for LogChannelConfig {
     fn default() -> Self {
         Self {
             level: "info".to_owned(),
-            web_file: None,
-            model_file: None,
+            file: None,
         }
     }
+}
+
+/// Three-channel log configuration: server, executor, runtime.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LogConfig {
+    /// HTTP/WebSocket server logs (`asdf_api`).
+    #[serde(default)]
+    pub server: LogChannelConfig,
+    /// Executor logs (`asdf_executor`): sessions, registrations, TTL, gRPC frames.
+    #[serde(default)]
+    pub executor: LogChannelConfig,
+    /// Runtime logs (`asdf_core`, `asdf_planner`): operations, planning.
+    #[serde(default)]
+    pub runtime: LogChannelConfig,
 }
 
 impl AsdfConfig {
@@ -72,12 +92,10 @@ impl AsdfConfig {
         if let Some(path) = explicit {
             return load_file(path).with_context(|| format!("reading config {}", path.display()));
         }
-        // ./asdf.toml
         let local = Path::new("asdf.toml");
         if local.exists() {
             return load_file(local).context("reading ./asdf.toml");
         }
-        // ~/.config/asdf/config.toml
         if let Some(home) = dirs_next(|| std::env::var("HOME").ok()) {
             let user = PathBuf::from(home).join(".config/asdf/config.toml");
             if user.exists() {

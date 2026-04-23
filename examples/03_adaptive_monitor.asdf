@@ -5,7 +5,7 @@ model adaptive_monitor {
     stream raw_temperature: Float  #@ui pos:346,0
     stream temperature: Float = raw_temperature |> distinct()  #@ui pos:558,0
 
-    status monitor_up: Bool = false  #@ui pos:163,262
+    status monitor_up: Bool  #@ui pos:163,262
 
     operation poll_temperature {  #@ui pos:130,0
         out: [raw_temperature]

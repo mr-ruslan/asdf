@@ -11,13 +11,20 @@ pub struct SharedState {
     /// Bumped every time any model definition (ModelDef) is mutated.
     /// WebSocket handlers subscribe to this to push `model_def` updates.
     pub def_seq: watch::Sender<u64>,
+    /// Bumped every time a model instance starts or stops.
+    /// WebSocket handlers subscribe to this to re-check instance availability.
+    pub instance_seq: watch::Sender<u64>,
 }
 
 impl SharedState {
     /// Increment def_seq so WS clients receive an updated model snapshot.
     pub fn notify_def_changed(&self) {
-        let v = *self.def_seq.borrow();
-        let _ = self.def_seq.send(v.wrapping_add(1));
+        self.def_seq.send_modify(|v| *v = v.wrapping_add(1));
+    }
+
+    /// Increment instance_seq so WS clients re-check whether their model is running.
+    pub fn notify_instance_changed(&self) {
+        self.instance_seq.send_modify(|v| *v = v.wrapping_add(1));
     }
 }
 
@@ -25,9 +32,11 @@ impl SharedState {
 pub type AppState = Arc<SharedState>;
 
 pub fn new_app_state(interpreter: Interpreter) -> AppState {
-    let (tx, _) = watch::channel(0u64);
+    let (def_tx, _) = watch::channel(0u64);
+    let (inst_tx, _) = watch::channel(0u64);
     Arc::new(SharedState {
         interpreter: RwLock::new(interpreter),
-        def_seq: tx,
+        def_seq: def_tx,
+        instance_seq: inst_tx,
     })
 }

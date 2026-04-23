@@ -601,6 +601,8 @@ const S = {
   ws: null,
   cy: null,
   wsRetry: 0,
+  modelRunning: false,
+  activeTask: null,
   selectedOpOutput: null,  // null = show all; string = show only that op's stdout
   selectedOp: null,        // null = no op selected; string = selected op name for detail panel
   streamStatusExpanded: new Set(),
@@ -695,6 +697,27 @@ function connectWS(model) {
         refreshCanvasEditor();
         return;
       }
+      if (msg.type === 'model_started') {
+        S.modelRunning = true;
+        S.activeTask = msg.task;
+        document.getElementById('ws-label').textContent = `Live — ${msg.task}`;
+        return;
+      }
+      if (msg.type === 'model_stopped') {
+        S.modelRunning = false;
+        S.activeTask = null;
+        document.getElementById('ws-label').textContent = 'Live (stopped)';
+        if (S.liveState) { S.liveState.processes = {}; updateLiveUI(); }
+        return;
+      }
+      if (msg.type === 'process_phase') {
+        if (S.liveState) {
+          S.liveState.processes = S.liveState.processes || {};
+          S.liveState.processes[msg.process] = msg.phase;
+          updateLiveUI();
+        }
+        return;
+      }
       S.liveState = msg;
       updateLiveUI();
     } catch {}
@@ -742,7 +765,8 @@ function renderOpDetail(def, live) {
 
 function setWsDot(connected) {
   document.getElementById('ws-indicator').classList.toggle('connected', connected);
-  document.getElementById('ws-label').textContent = connected ? 'Live' : 'Reconnecting…';
+  if (!connected) { document.getElementById('ws-label').textContent = 'Reconnecting…'; return; }
+  document.getElementById('ws-label').textContent = S.modelRunning ? `Live — ${S.activeTask}` : 'Live';
 }
 
 // ── Render: Sidebar ──────────────────────────────────────────────────────────

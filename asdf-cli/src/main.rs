@@ -1,8 +1,8 @@
 //! ASDF CLI entry point.
 //!
 //! Loads one or more `.asdf` source files, starts the runtime interpreter,
-//! launches an embedded HTTP/WebSocket API server (for the browser UI), and
-//! drops into an interactive REPL (unless `--no-repl` is set).
+//! optionally launches an embedded HTTP/WebSocket API server, and drops into
+//! an interactive REPL (unless `--no-repl` is set).
 //!
 //! # Usage
 //!
@@ -20,12 +20,11 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::Parser;
 use tracing::{info, warn};
-use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{EnvFilter, Layer, filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
 
 // ── Log file writer ───────────────────────────────────────────────────────────
 
 /// Cloneable file writer for use as a `tracing_subscriber` MakeWriter.
-/// Each clone shares the same underlying file via Arc<Mutex>.
 #[derive(Clone)]
 struct FileWriter(std::sync::Arc<std::sync::Mutex<std::io::BufWriter<std::fs::File>>>);
 
@@ -42,19 +41,17 @@ impl std::io::Write for FileWriter {
     }
 }
 
-/// Strip ANSI/VT100 CSI escape sequences (e.g. `\x1b[32m`) from a byte buffer.
 fn strip_ansi(buf: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(buf.len());
     let mut i = 0;
     while i < buf.len() {
-        // CSI sequence: ESC [ <params> <final-byte A-Za-z>
         if buf[i] == 0x1b && i + 1 < buf.len() && buf[i + 1] == b'[' {
             i += 2;
             while i < buf.len() && !buf[i].is_ascii_alphabetic() {
                 i += 1;
             }
             if i < buf.len() {
-                i += 1; // skip final byte
+                i += 1;
             }
         } else {
             out.push(buf[i]);
@@ -87,6 +84,16 @@ impl FileWriter {
         Ok(Self(std::sync::Arc::new(std::sync::Mutex::new(
             std::io::BufWriter::new(f),
         ))))
+    }
+}
+
+fn level_from_str(s: &str) -> tracing::Level {
+    match s.to_ascii_lowercase().as_str() {
+        "error" => tracing::Level::ERROR,
+        "warn" => tracing::Level::WARN,
+        "debug" => tracing::Level::DEBUG,
+        "trace" => tracing::Level::TRACE,
+        _ => tracing::Level::INFO,
     }
 }
 
@@ -151,70 +158,97 @@ async fn main() -> anyhow::Result<()> {
         cfg.server.port = p;
     }
 
-    // 2. Init tracing — console (all logs) + optional per-category log files.
-    let level_filter =
-        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(&cfg.log.level));
+    // 2. Init tracing — console (CLI events only) + optional per-channel log files.
+
+    // Console: show only asdf_cli-target events so the terminal is not spammed
+    // by repeated runtime/server/executor messages.
     let console = tracing_subscriber::fmt::layer()
-        .with_target(true)
+        .with_target(false)
         .compact()
-        .with_filter(level_filter);
+        .with_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("asdf_cli=info")),
+        );
 
-    // Web log: HTTP/WebSocket access from asdf_api / tower layers.
-    let web_layer = cfg
-        .log
-        .web_file
-        .as_deref()
-        .and_then(|p| match FileWriter::open(p) {
-            Ok(w) => Some(
-                tracing_subscriber::fmt::layer()
-                    .with_target(true)
-                    .with_ansi(false)
-                    .with_writer(w)
-                    .with_filter(
-                        tracing_subscriber::filter::Targets::new()
-                            .with_target("asdf_api", tracing::Level::DEBUG)
-                            .with_target("tower_http", tracing::Level::DEBUG),
-                    ),
-            ),
+    // Server log: HTTP/WebSocket events from asdf_api.
+    let server_layer = cfg.log.server.file.as_deref().and_then(|p| {
+        match FileWriter::open(p) {
+            Ok(w) => {
+                let level = level_from_str(&cfg.log.server.level);
+                Some(
+                    tracing_subscriber::fmt::layer()
+                        .with_target(true)
+                        .with_ansi(false)
+                        .with_writer(w)
+                        .with_filter(
+                            Targets::new()
+                                .with_target("asdf_api", level)
+                                .with_target("tower_http", level),
+                        ),
+                )
+            }
             Err(e) => {
-                eprintln!("WARN: {e}");
+                eprintln!("WARN: cannot open server log: {e}");
                 None
             }
-        });
+        }
+    });
 
-    // Model log: operation execution, status changes, planner events.
-    let model_layer = cfg
-        .log
-        .model_file
-        .as_deref()
-        .and_then(|p| match FileWriter::open(p) {
-            Ok(w) => Some(
-                tracing_subscriber::fmt::layer()
-                    .with_target(true)
-                    .with_ansi(false)
-                    .with_writer(w)
-                    .with_filter(
-                        tracing_subscriber::filter::Targets::new()
-                            .with_target("asdf_core", tracing::Level::DEBUG)
-                            .with_target("asdf_executor", tracing::Level::DEBUG)
-                            .with_target("asdf_planner", tracing::Level::DEBUG),
-                    ),
-            ),
+    // Executor log: session, registration, gRPC frames from asdf_executor.
+    let executor_layer = cfg.log.executor.file.as_deref().and_then(|p| {
+        match FileWriter::open(p) {
+            Ok(w) => {
+                let level = level_from_str(&cfg.log.executor.level);
+                Some(
+                    tracing_subscriber::fmt::layer()
+                        .with_target(true)
+                        .with_ansi(false)
+                        .with_writer(w)
+                        .with_filter(
+                            Targets::new().with_target("asdf_executor", level),
+                        ),
+                )
+            }
             Err(e) => {
-                eprintln!("WARN: {e}");
+                eprintln!("WARN: cannot open executor log: {e}");
                 None
             }
-        });
+        }
+    });
+
+    // Runtime log: operation execution, planning from asdf_core + asdf_planner.
+    let runtime_layer = cfg.log.runtime.file.as_deref().and_then(|p| {
+        match FileWriter::open(p) {
+            Ok(w) => {
+                let level = level_from_str(&cfg.log.runtime.level);
+                Some(
+                    tracing_subscriber::fmt::layer()
+                        .with_target(true)
+                        .with_ansi(false)
+                        .with_writer(w)
+                        .with_filter(
+                            Targets::new()
+                                .with_target("asdf_core", level)
+                                .with_target("asdf_planner", level),
+                        ),
+                )
+            }
+            Err(e) => {
+                eprintln!("WARN: cannot open runtime log: {e}");
+                None
+            }
+        }
+    });
 
     tracing_subscriber::registry()
         .with(console)
-        .with(web_layer)
-        .with(model_layer)
+        .with(server_layer)
+        .with(executor_layer)
+        .with(runtime_layer)
         .init();
 
     // 3. Parse .asdf files → model definitions
     let mut all_defs = HashMap::new();
-    // Track which models came from which file (for Save/Save-As).
     let mut model_source_files: Vec<(String, PathBuf)> = Vec::new();
     for path in &cli.files {
         let src =
@@ -225,7 +259,7 @@ async fn main() -> anyhow::Result<()> {
             .map_err(|e| anyhow::anyhow!("parse error in {}: {e}", path.display()))?;
         let defs = loader::load_program(&ast, &pre.inline_blocks)
             .map_err(|e| anyhow::anyhow!("load error in {}: {e}", path.display()))?;
-        info!(file = %path.display(), models = defs.len(), "loaded");
+        info!(target: "asdf_cli", file = %path.display(), models = defs.len(), "loaded");
         let abs_path = path.canonicalize().unwrap_or_else(|_| path.clone());
         for name in defs.keys() {
             model_source_files.push((name.clone(), abs_path.clone()));
@@ -240,9 +274,9 @@ async fn main() -> anyhow::Result<()> {
     // 4. Connect language backends (if configured)
     let mut backend_executor = BackendExecutor::new();
     for entry in &cfg.backends {
-        info!(url = %entry.url, "connecting to language backend");
+        info!(target: "asdf_cli", url = %entry.url, "connecting to backend");
         if let Err(e) = backend_executor.register_backend(&entry.url).await {
-            warn!(url = %entry.url, error = %e, "failed to connect to backend — operations using it will fail");
+            warn!(target: "asdf_cli", url = %entry.url, error = %e, "backend connection failed");
         }
     }
     let executor = Arc::new(SharedExecutor::new(backend_executor));
@@ -259,7 +293,7 @@ async fn main() -> anyhow::Result<()> {
     let server = ApiServer::new(interpreter, api_config.clone());
     let state = server.app_state();
 
-    // 6. Activate startup task (if requested)
+    // 7. Activate startup task (if requested)
     if let Some(task) = &cli.task {
         let model_name = cli.model.clone().or_else(|| {
             state
@@ -269,7 +303,7 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|g| g.definitions().next().map(|(n, _)| n.to_owned()))
         });
         if let Some(model) = model_name {
-            info!(model = %model, task = %task, "activating startup task");
+            info!(target: "asdf_cli", model = %model, task = %task, "activating task");
             state
                 .interpreter
                 .write()
@@ -277,31 +311,33 @@ async fn main() -> anyhow::Result<()> {
                 .start(&model, task)
                 .await
                 .with_context(|| format!("starting {model}/{task}"))?;
+            state.notify_instance_changed();
         } else {
-            warn!("--task given but no models loaded — skipping");
+            warn!(target: "asdf_cli", "--task given but no models loaded — skipping");
         }
     }
 
-    // 7. Print banner
-    eprintln!(
-        "\n  ┌────────────────────────────────────────┐\n  │  ASDF  —  web UI at http://{}  │\n  └────────────────────────────────────────┘\n",
-        api_config.socket_addr()
-    );
-
-    // 8. Run API server in background
-    tokio::spawn(async move {
-        if let Err(e) = server.serve().await {
-            tracing::error!("API server error: {e:#}");
-        }
-    });
+    // 8. Run API server or skip
+    if cfg.server.enabled {
+        eprintln!(
+            "\n  ┌────────────────────────────────────────┐\n  │  ASDF  —  web UI at http://{}  │\n  └────────────────────────────────────────┘\n",
+            api_config.socket_addr()
+        );
+        tokio::spawn(async move {
+            if let Err(e) = server.serve().await {
+                tracing::error!(target: "asdf_cli", "API server error: {e:#}");
+            }
+        });
+    } else {
+        info!(target: "asdf_cli", "server disabled — running in CLI-only mode");
+        drop(server);
+    }
 
     // 9. REPL or wait
     if cli.no_repl {
-        // Block until Ctrl-C
         tokio::signal::ctrl_c().await.context("ctrl-c signal")?;
         println!("\nShutting down.");
     } else {
-        // Run REPL in a blocking thread (rustyline uses blocking stdin)
         let state_clone = state.clone();
         tokio::task::spawn_blocking(move || {
             tokio::runtime::Handle::current().block_on(repl::run_repl(state_clone))
@@ -310,7 +346,7 @@ async fn main() -> anyhow::Result<()> {
         .context("REPL thread panicked")??;
     }
 
-    // 10. Shutdown: destroy backend sessions and free resources.
+    // 10. Shutdown
     state.interpreter.read().await.shutdown().await;
 
     Ok(())

@@ -237,6 +237,12 @@ pub struct ProcessContext {
     /// Incremented on every stream write — lets the WS push updates without
     /// conflating stream-change notifications with status-change events.
     pub stream_seq: Arc<watch::Sender<u64>>,
+    /// Incremented on every process phase change — lets the WS push process
+    /// state events independently of status/stream changes.
+    pub process_seq: Arc<watch::Sender<u64>>,
+    /// Incremented whenever new stdout is appended to output_log — lets the WS
+    /// push output updates without waiting for a status or stream change.
+    pub output_seq: Arc<watch::Sender<u64>>,
     /// Per-operation output cache settings: op_name → set of output names to request as backend ref.
     pub cached_outputs: Arc<tokio::sync::RwLock<HashMap<String, HashSet<String>>>>,
     /// Name of the model that owns this process — used to build deterministic
@@ -251,6 +257,7 @@ impl ProcessContext {
 
     fn set_phase(&self, phase: ProcessPhase) {
         let _ = self.phase_tx.send(phase);
+        self.process_seq.send_modify(|v| *v = v.wrapping_add(1));
     }
 }
 
@@ -415,6 +422,8 @@ fn run_stmt(stmt: ProcessStmt, ctx: ProcessContext) -> Pin<Box<dyn Future<Output
                         }
                         log.push_back(format!("[{}] {}", op_key, line));
                     }
+                    drop(log);
+                    ctx.output_seq.send_modify(|v| *v = v.wrapping_add(1));
                 }
 
                 ctx.set_phase(ProcessPhase::Idle);
@@ -468,6 +477,8 @@ async fn run_operation(op: &Arc<OperationDef>, ctx: &ProcessContext) -> Operatio
     // Use the context model name and the operation's dot-joined path.
     let model_name = ctx.model_name.clone();
     let operation_name = op.name.join(".");
+
+    tracing::info!(target: "asdf_core", model = %model_name, operation = %operation_name, "run");
 
     // Build cache_outputs: outputs of this operation marked for backend caching.
     let op_name_str = operation_name.as_str();
@@ -623,7 +634,7 @@ fn parse_status_value_str(s: &str, _key: &str) -> StatusValue {
     }
 }
 
-fn apply_effects(result: &OperationResult, status: &Arc<StatusState>) {
+pub fn apply_effects(result: &OperationResult, status: &Arc<StatusState>) {
     for (key, val) in &result.effects {
         if let Err(e) = status.set(key, val.clone()) {
             warn!(%e, key, "apply_effects: status set failed");
@@ -631,7 +642,7 @@ fn apply_effects(result: &OperationResult, status: &Arc<StatusState>) {
     }
 }
 
-fn apply_outputs(result: &OperationResult, scope: &Arc<Scope>, status: &Arc<StatusState>) {
+pub fn apply_outputs(result: &OperationResult, scope: &Arc<Scope>, status: &Arc<StatusState>) {
     for (name, val) in &result.outputs {
         let path = crate::model::qpath(name);
         if let Some(stream) = scope.resolve_stream(&path) {

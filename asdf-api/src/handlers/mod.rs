@@ -3,12 +3,36 @@
 pub mod models;
 pub mod ws;
 
+use std::net::SocketAddr;
+
 use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::Request;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post, put};
 use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
+
+/// Middleware: log each HTTP request at INFO level with client address.
+async fn log_requests(req: Request<Body>, next: Next) -> Response {
+    let client = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.to_string())
+        .unwrap_or_else(|| "-".to_owned());
+    tracing::info!(
+        target: "asdf_api",
+        method = %req.method(),
+        path = req.uri().path(),
+        client = %client,
+        "request",
+    );
+    next.run(req).await
+}
 
 /// Build the full axum router.
 pub fn build_router(state: AppState, index_html: &'static str) -> Router {
@@ -77,5 +101,6 @@ pub fn build_router(state: AppState, index_html: &'static str) -> Router {
         )
         .merge(api)
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(log_requests))
         .layer(CorsLayer::permissive())
 }

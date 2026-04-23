@@ -1,0 +1,43 @@
+# ASDF configuration
+# Search order: --config flag > ./asdf.toml > ~/.config/asdf/config.toml
+
+[server]
+# Set to false to disable the web UI server (CLI-only mode).
+enabled = true
+host    = "127.0.0.1"
+port    = 7070
+
+# ── Logging ──────────────────────────────────────────────────────────────────
+# Three independent log channels, each with a level and an optional file path.
+# Levels: error | warn | info | debug | trace
+
+[log.server]
+# HTTP/WebSocket server (asdf_api).
+# INFO:  incoming HTTP requests with client address; new WebSocket connections.
+# DEBUG: WebSocket disconnects, HTTP response details (via tower_http TraceLayer).
+level = "info"
+# file = "logs/server.log"
+
+[log.executor]
+# Executor (asdf_executor): backends, sessions, gRPC frames.
+# INFO:  backend registrations, session creation/destruction, TTL prolongations.
+# DEBUG: individual gRPC frame names (Execute, StreamExecute, RegisterCode, …).
+level = "info"
+# file = "logs/executor.log"
+
+[log.runtime]
+# Runtime (asdf_core, asdf_planner): operation execution, planning.
+# INFO:  model start, operation runs (model-level, no URI or data).
+# DEBUG: planner search decisions.
+level = "info"
+# file = "logs/runtime.log"
+
+# ── Language backends ─────────────────────────────────────────────────────────
+# gRPC backend servers to connect on startup.
+# Each backend declares the URI schemes it handles (e.g. "python", "rust").
+
+[[backends]]
+url = "http://localhost:50051"   # Python backend
+
+# [[backends]]
+# url = "http://localhost:50053"   # Bash backend
