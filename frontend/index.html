@@ -55,7 +55,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   font-size: 10px; font-weight: 600; letter-spacing: 1px;
   text-transform: uppercase; color: var(--muted);
 }
-#model-list { flex: 0 0 auto; max-height: 160px; overflow-y: auto; }
+#model-list { flex: 0 0 auto; overflow-y: auto; }
 .model-item {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 16px; cursor: pointer;
@@ -65,7 +65,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
 .model-item.active { background: var(--hover); border-left-color: var(--accent); color: var(--accent); }
 .model-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border); flex-shrink: 0; }
 .model-dot.running { background: var(--green); box-shadow: 0 0 6px var(--green); }
-.model-name { font-size: 12px; font-weight: 500; truncate: true; }
+.model-name { font-size: 12px; font-weight: 500; truncate: true; flex: 1; }
+.model-chevron { font-size: 9px; color: var(--muted); flex-shrink: 0; transition: transform .15s; }
+.model-objects { display: none; }
+.model-objects.open { display: block; }
 
 /* ── Mode toggle ── */
 #mode-wrap { padding: 10px 16px 16px; }
@@ -286,6 +289,14 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   flex-direction: column;
   z-index: 10; box-shadow: 0 4px 12px rgba(0,0,0,.4);
 }
+#conn-tool.collapsed .ct-btn { display: none; }
+#conn-tool-toggle {
+  width: 28px; height: 18px; border-radius: 3px; border: none;
+  background: none; color: var(--muted); font-size: 10px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: color .15s;
+  flex-shrink: 0;
+}
+#conn-tool-toggle:hover { color: var(--text); }
 .ct-btn {
   width: 28px; height: 28px; border-radius: 4px; border: 1px solid transparent;
   background: none; color: var(--muted); font-size: 14px; cursor: pointer;
@@ -372,17 +383,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   </div>
 
   <div class="section-label">Models</div>
-  <div id="model-list"><div class="fp-empty">Loading…</div></div>
-
-  <!-- Object browser -->
-  <div class="section-label" id="obj-browser-label" style="display:none">Objects</div>
-  <div id="obj-browser" style="display:none; flex:1; overflow-y:auto">
-    <div class="ob-section" id="obs-streams"></div>
-    <div class="ob-section" id="obs-statuses"></div>
-    <div class="ob-section" id="obs-operations"></div>
-    <div class="ob-section" id="obs-goals"></div>
-    <div class="ob-section" id="obs-tasks"></div>
-  </div>
+  <div id="model-list" style="flex:1;overflow-y:auto"><div class="fp-empty">Loading…</div></div>
 
   <div id="mode-wrap" style="flex-shrink:0">
     <div class="section-label" style="padding-top:0">Graph Mode</div>
@@ -413,11 +414,10 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
     <button class="btn-save" id="btn-fit" onclick="fitView()" title="Fit all nodes in view" style="display:none">⊡ Fit</button>
   </div>
   <div id="cy-wrap">
-    <div id="cy">
-      <div class="empty-state" id="empty-state">
-        <h2>No model loaded</h2>
-        <p>Select a model from the sidebar to inspect its graph, statuses, and streams.</p>
-      </div>
+    <div id="cy"></div>
+    <div class="empty-state" id="empty-state" style="position:absolute;inset:0;z-index:1">
+      <h2>No model loaded</h2>
+      <p>Select a model from the sidebar to inspect its graph, statuses, and streams.</p>
     </div>
     <div id="cy-tooltip"></div>
     <!-- Object editor floating panel (draggable) -->
@@ -465,6 +465,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       <button class="ct-btn" id="ct-inout" data-mode="inout" title="Draw in/out stream connection">⇄</button>
       <button class="ct-btn" id="ct-when" data-mode="when" title="Draw when (condition) connection">?</button>
       <button class="ct-btn" id="ct-effect" data-mode="effect" title="Draw effect connection">→</button>
+      <button id="conn-tool-toggle" onclick="toggleConnTool()" title="Show/hide tool">▼</button>
     </div>
     <!-- Floating panels (positioned by JS) -->
     <div class="fp" id="fp-goals" style="left:60px;bottom:16px;display:none">
@@ -623,6 +624,8 @@ const S = {
   oeSelected: {},          // kind → name of selected (form-open) item
   canvasEditorKind: null,  // kind shown in single-item mode (null = browser mode)
   canvasEditorName: null,  // name shown in single-item mode
+  pendingFit: false,       // fit view after next full graph layout
+  connToolCollapsed: false, // conn-tool collapsed state
 };
 
 // ── API helpers ──────────────────────────────────────────────────────────────
@@ -651,6 +654,7 @@ async function selectModel(name) {
     S.opOutputExpanded = new Set();
     S.detachedOpOutputs = new Set();
     S.detachedOpPositions = new Map();
+    S.pendingFit = true;
   }
   S.modelDef = await apiFetch(`/api/models/${name}`);
   // Restore UI layout saved in the source file.
@@ -773,11 +777,94 @@ function setWsDot(connected) {
 function renderSidebar() {
   const el = document.getElementById('model-list');
   if (!S.models.length) { el.innerHTML = '<div class="fp-empty">No models loaded</div>'; return; }
-  el.innerHTML = S.models.map(m => `
-    <div class="model-item${m.name === S.currentModel ? ' active' : ''}" onclick="selectModel('${m.name}')">
+  el.innerHTML = S.models.map(m => {
+    const isActive = m.name === S.currentModel;
+    const chevron = isActive ? '▾' : '▸';
+    return `
+    <div class="model-item${isActive ? ' active' : ''}" onclick="toggleModel('${m.name}')">
       <span class="model-dot${m.running ? ' running' : ''}"></span>
       <span class="model-name">${m.name}</span>
-    </div>`).join('');
+      <span class="model-chevron">${chevron}</span>
+    </div>
+    <div class="model-objects${isActive ? ' open' : ''}" id="mo-${cssId(m.name)}">
+      ${isActive ? renderModelObjectsHtml() : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderModelObjectsHtml() {
+  const def = S.modelDef;
+  if (!def) return '<div class="fp-empty" style="padding:6px 16px 6px 24px">Loading…</div>';
+  const streamNames = new Set((def.streams || []).map(s => s.name));
+  const visibleStatuses = (def.statuses || []).filter(s => {
+    const dot = s.name.lastIndexOf('.');
+    return dot < 0 || !streamNames.has(s.name.slice(0, dot));
+  });
+  const sections = [
+    { key: 'streams',    label: 'Streams',    items: def.streams    || [] },
+    { key: 'statuses',   label: 'Statuses',   items: visibleStatuses },
+    { key: 'operations', label: 'Operations', items: def.operations || [] },
+    { key: 'goals',      label: 'Goals',      items: def.goals      || [] },
+    { key: 'tasks',      label: 'Tasks',      items: def.tasks      || [] },
+  ];
+  return '<div>' + sections.map(sec => {
+    const open = OB_OPEN.has(sec.key);
+    const items = sec.items.map(item => {
+      const isSel = S.oeSelected[sec.key] === item.name;
+      return `<div class="ob-item${isSel ? ' active' : ''}" onclick="event.stopPropagation();selectObjBrowser('${sec.key}','${escHtml(item.name)}')">${escHtml(item.name)}</div>`;
+    }).join('');
+    return `<div class="ob-section" id="obs-${sec.key}">
+      <div class="ob-header" onclick="event.stopPropagation();toggleObSection('${sec.key}')">
+        <span class="ob-toggle">${open ? '▾' : '▸'}</span>
+        <span>${sec.label}</span>
+        <span class="ob-count">${sec.items.length}</span>
+        <button class="ob-add" onclick="event.stopPropagation();openNewForm('${sec.key}')" title="Add">+</button>
+      </div>
+      <div class="ob-list${open ? ' open' : ''}" id="obl-${sec.key}">${items}</div>
+    </div>`;
+  }).join('') + '</div>';
+}
+
+function toggleModel(name) {
+  if (S.currentModel === name) {
+    // Collapse / deselect
+    S.currentModel = null;
+    S.modelDef = null;
+    S.liveState = null;
+    if (S.ws) { const ws = S.ws; S.ws = null; ws.close(); }
+    renderSidebar();
+    renderToolbar_empty();
+    renderGraph();
+    document.getElementById('conn-tool').style.display = 'none';
+    document.getElementById('btn-fit').style.display = 'none';
+    document.getElementById('file-menu').style.display = 'none';
+    // Clear all panel bodies so stale data never shows on next connect
+    ['goals-body','procs-body','tasks-body','output-body'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    });
+    ['output-badge','goals-badge','procs-badge','tasks-badge'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = '0';
+    });
+    document.getElementById('ws-label').textContent = 'Disconnected';
+    document.getElementById('ws-indicator').classList.remove('connected');
+    S.modelRunning = false;
+    S.activeTask = null;
+    renderRightPanel();
+    renderFloatingPanels();
+  } else {
+    selectModel(name);
+  }
+}
+
+function renderToolbar_empty() {
+  document.getElementById('model-title').textContent = 'Select a model';
+  document.getElementById('task-select').style.display = 'none';
+  document.getElementById('btn-start').style.display = 'none';
+  document.getElementById('btn-stop').style.display = 'none';
+  const badge = document.getElementById('active-task-badge');
+  if (badge) badge.style.display = 'none';
 }
 
 // ── Render: All ──────────────────────────────────────────────────────────────
@@ -852,6 +939,7 @@ function valClass(val) {
 
 function renderStatusList(def, live) {
   const el = document.getElementById('status-list');
+  if (!def) { el.innerHTML = '<div class="fp-empty">—</div>'; return; }
   // Hide auto-generated <stream>.ready and <stream>.null statuses — shown in the Streams panel.
   const streamNames = new Set((def.streams || []).map(s => s.name));
   const visibleStatuses = (def.statuses || []).filter(s => {
@@ -1711,6 +1799,15 @@ function repositionListItems() {
   }
 
   S.cy.style().update();
+  if (S.pendingFit) { S.pendingFit = false; fitView(); }
+}
+
+function toggleConnTool() {
+  S.connToolCollapsed = !S.connToolCollapsed;
+  const tool = document.getElementById('conn-tool');
+  const btn = document.getElementById('conn-tool-toggle');
+  tool.classList.toggle('collapsed', S.connToolCollapsed);
+  btn.textContent = S.connToolCollapsed ? '▲' : '▼';
 }
 
 function resetLayout() {
@@ -2000,50 +2097,11 @@ function toggleOeSection(kind) {
 const OB_OPEN = new Set(['streams', 'operations']);
 
 function renderObjBrowser(def) {
-  const label = document.getElementById('obj-browser-label');
-  const browser = document.getElementById('obj-browser');
-  if (!def) {
-    if (label) label.style.display = 'none';
-    if (browser) browser.style.display = 'none';
-    return;
-  }
-  if (label) label.style.display = '';
-  if (browser) browser.style.display = 'block';
-
-  // Filter stream-owned statuses
-  const streamNames = new Set((def.streams || []).map(s => s.name));
-  const visibleStatuses = (def.statuses || []).filter(s => {
-    const dot = s.name.lastIndexOf('.');
-    return dot < 0 || !streamNames.has(s.name.slice(0, dot));
-  });
-
-  const sections = [
-    { key: 'streams',    label: 'Streams',    items: def.streams    || [] },
-    { key: 'statuses',   label: 'Statuses',   items: visibleStatuses },
-    { key: 'operations', label: 'Operations', items: def.operations || [] },
-    { key: 'goals',      label: 'Goals',      items: def.goals      || [] },
-    { key: 'tasks',      label: 'Tasks',      items: def.tasks      || [] },
-  ];
-
-  for (const sec of sections) {
-    const el = document.getElementById(`obs-${sec.key}`);
-    if (!el) continue;
-    const open = OB_OPEN.has(sec.key);
-    el.innerHTML = `
-      <div class="ob-header" onclick="toggleObSection('${sec.key}')">
-        <span class="ob-toggle">${open ? '▾' : '▸'}</span>
-        <span>${sec.label}</span>
-        <span class="ob-count">${sec.items.length}</span>
-        <button class="ob-add" onclick="event.stopPropagation();openNewForm('${sec.key}')" title="Add">+</button>
-      </div>
-      <div class="ob-list${open ? ' open' : ''}" id="obl-${sec.key}">
-        ${sec.items.map(item => {
-          const name = item.name;
-          const isSel = S.oeSelected[sec.key] === name;
-          return `<div class="ob-item${isSel ? ' active' : ''}" onclick="selectObjBrowser('${sec.key}','${escHtml(name)}')">${escHtml(name)}</div>`;
-        }).join('')}
-      </div>`;
-  }
+  // Re-render inline model objects section if a model is expanded
+  if (!S.currentModel) return;
+  const container = document.getElementById(`mo-${cssId(S.currentModel)}`);
+  if (!container) return;
+  container.innerHTML = renderModelObjectsHtml();
 }
 
 function toggleObSection(key) {
@@ -2911,10 +2969,6 @@ function showToast(msg) {
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
   await loadModels();
-  // Auto-select first running model, or first model
-  const running = S.models.find(m => m.running);
-  const first = running || S.models[0];
-  if (first) selectModel(first.name);
 
   // Poll model list every 5s. Reconnect WS when the current model's running state changes.
   setInterval(async () => {
