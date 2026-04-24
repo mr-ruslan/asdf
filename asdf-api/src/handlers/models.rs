@@ -220,11 +220,7 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
                     .filter(|e| !so_names.contains(&e.target.join(".")))
                     .map(|e| EffectInfo {
                         target: e.target.join("."),
-                        values: e
-                            .possible_values
-                            .iter()
-                            .map(|v| v.as_str().to_owned())
-                            .collect(),
+                        values: effect_display_values(&e.possible_values),
                     })
                     .collect()
             },
@@ -233,11 +229,7 @@ pub fn model_to_detail(def: &ModelDef) -> ModelDetail {
                 .iter()
                 .map(|e| EffectInfo {
                     target: e.target.join("."),
-                    values: e
-                        .possible_values
-                        .iter()
-                        .map(|v| v.as_str().to_owned())
-                        .collect(),
+                    values: effect_display_values(&e.possible_values),
                 })
                 .collect(),
             code: op.code.as_ref().map(|c| match c {
@@ -582,10 +574,26 @@ fn json_to_status_type(v: &Value) -> Option<StatusType> {
 }
 
 /// Parse a `StatusValue` from a string (used for default values and effect values).
+/// Convert `possible_values` to display strings for the UI.
+///
+/// If the list contains `Undefined`, the effect is indefinite — show only `["?"]`
+/// regardless of what other values are present.
+fn effect_display_values(possible_values: &[StatusValue]) -> Vec<String> {
+    if possible_values.contains(&StatusValue::Undefined) {
+        vec!["?".to_owned()]
+    } else {
+        possible_values
+            .iter()
+            .map(|v| v.as_str().to_owned())
+            .collect()
+    }
+}
+
 fn str_to_status_value(s: &str) -> StatusValue {
     match s {
         "true" | "1" => StatusValue::Bool(true),
         "false" | "0" => StatusValue::Bool(false),
+        "?" => StatusValue::Undefined,
         other => StatusValue::Variant(other.to_owned()),
     }
 }
