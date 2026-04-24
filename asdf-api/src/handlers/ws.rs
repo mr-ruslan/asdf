@@ -59,7 +59,9 @@ fn parse_per_op_output(lines: &[String]) -> HashMap<String, Vec<String>> {
         {
             let op = &rest[..idx];
             let content = rest[idx + 1..].trim_start_matches(' ');
-            map.entry(op.to_owned()).or_default().push(content.to_owned());
+            map.entry(op.to_owned())
+                .or_default()
+                .push(content.to_owned());
             continue;
         }
         map.entry("_".to_owned()).or_default().push(line.clone());
@@ -82,8 +84,10 @@ fn stream_value_json(v: &StreamValue) -> Value {
         StreamValue::Bool(b) => serde_json::json!(b),
         StreamValue::Bytes(b) => serde_json::json!(b.iter().map(|x| *x as u64).collect::<Vec<_>>()),
         StreamValue::Record(m) => {
-            let map: serde_json::Map<_, _> =
-                m.iter().map(|(k, v)| (k.clone(), stream_value_json(v))).collect();
+            let map: serde_json::Map<_, _> = m
+                .iter()
+                .map(|(k, v)| (k.clone(), stream_value_json(v)))
+                .collect();
             Value::Object(map)
         }
         StreamValue::List(items) => Value::Array(items.iter().map(stream_value_json).collect()),
@@ -104,12 +108,23 @@ async fn build_snapshot(
         .iter()
         .map(|(k, v)| {
             let ty = types.get(k).map(status_type_json).unwrap_or(Value::Null);
-            (k.clone(), StatusEntry { value: v.to_string(), ty })
+            (
+                k.clone(),
+                StatusEntry {
+                    value: v.to_string(),
+                    ty,
+                },
+            )
         })
         .collect();
     let streams_json = streams
         .iter()
-        .map(|(k, v)| (k.clone(), v.as_ref().map(stream_value_json).unwrap_or(Value::Null)))
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.as_ref().map(stream_value_json).unwrap_or(Value::Null),
+            )
+        })
         .collect();
     let processes = instance.phase_snapshot();
     let output_log = instance.output_log_snapshot(50);
@@ -198,8 +213,13 @@ async fn handle_socket(
             (data, task)
         };
 
-        if let Some((instance, mut event_pos, mut stream_seq_rx, mut process_seq_rx, mut output_seq_rx)) =
-            instance_data
+        if let Some((
+            instance,
+            mut event_pos,
+            mut stream_seq_rx,
+            mut process_seq_rx,
+            mut output_seq_rx,
+        )) = instance_data
         {
             // Notify client when model transitions to running.
             if !was_running {

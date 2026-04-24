@@ -96,8 +96,12 @@ fn test_load_effect_indefinite_all_values() {
 
     let op = &model.operations["maybe_fix"];
     assert_eq!(op.effects.len(), 1);
-    // Bool indefinite → [false, true]
-    assert_eq!(op.effects[0].possible_values.len(), 2);
+    // Bool indefinite → [Undefined, false, true]
+    assert_eq!(op.effects[0].possible_values.len(), 3);
+    assert_eq!(
+        op.effects[0].possible_values[0],
+        asdf_core::status::StatusValue::Undefined
+    );
 }
 
 #[test]

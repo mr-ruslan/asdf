@@ -207,14 +207,8 @@ impl PluginManager {
     /// Create a manager pre-loaded with all four built-in plugins.
     pub fn new() -> Self {
         Self {
-            cost_plugins: vec![
-                Box::new(BaseCostPlugin),
-                Box::new(ComplexityPlugin),
-            ],
-            resource_plugins: vec![
-                Box::new(MemoryPlugin),
-                Box::new(RunUnitPlugin),
-            ],
+            cost_plugins: vec![Box::new(BaseCostPlugin), Box::new(ComplexityPlugin)],
+            resource_plugins: vec![Box::new(MemoryPlugin), Box::new(RunUnitPlugin)],
         }
     }
 

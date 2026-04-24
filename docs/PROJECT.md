@@ -46,7 +46,7 @@ Statuses are state indicators -- either **boolean** or **enum** values. They rep
 
 - Statuses are the primary target of **goals**: the user declares what status values the system should maintain.
 - While statuses can be thought of as specialized streams internally, they have distinct semantics: the planner reasons about status transitions, not arbitrary data flow.
-- Statuses have default initial values. Boolean statuses use `1`/`0` shorthand for `true`/`false`.
+- Statuses default to `?` (undefined) unless an explicit initial value is declared. Boolean statuses use `1`/`0` shorthand for `true`/`false`. A status remains `?` until a probe operation (`out: [&status]`) or a definite effect sets it to a real value. While undefined, all condition comparisons evaluate to `false` — processes and planner operations gated on a specific value are suppressed until the real value is known.
 
 ### Operations
 

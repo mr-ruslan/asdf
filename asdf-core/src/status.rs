@@ -31,14 +31,9 @@ impl StatusType {
         }
     }
 
-    /// Default value: Bool → false, Enum → first variant.
+    /// Default value when no initial value is declared: always `Undefined`.
     pub fn default_value(&self) -> StatusValue {
-        match self {
-            Self::Bool => StatusValue::Bool(false),
-            Self::Enum(variants) => {
-                StatusValue::Variant(variants.first().cloned().unwrap_or_default())
-            }
-        }
+        StatusValue::Undefined
     }
 }
 
@@ -50,6 +45,14 @@ impl StatusType {
 pub enum StatusValue {
     Bool(bool),
     Variant(String),
+    /// No value yet — the default when a status is declared without an initial value.
+    ///
+    /// Comparisons against `Undefined` always evaluate to `false`: an undefined
+    /// status satisfies no condition and triggers no process or planner action.
+    /// The only way to assign a real value is via a probe (`out: [&status]`) or a
+    /// definite effect (`effect: { status -> value }`).
+    #[serde(rename = "?")]
+    Undefined,
 }
 
 impl StatusValue {
@@ -59,6 +62,7 @@ impl StatusValue {
             Self::Bool(true) => "true",
             Self::Bool(false) => "false",
             Self::Variant(s) => s.as_str(),
+            Self::Undefined => "?",
         }
     }
 }
@@ -277,6 +281,9 @@ pub fn eval_cond(expr: &CondExpr, snap: &HashMap<String, StatusValue>) -> bool {
                 warn!("condition references unknown status: {key}");
                 return false;
             };
+            if val == &StatusValue::Undefined {
+                return false;
+            }
             match op {
                 CmpOp::Eq => val == rhs,
                 CmpOp::Ne => val != rhs,
@@ -293,6 +300,9 @@ pub fn eval_cond(expr: &CondExpr, snap: &HashMap<String, StatusValue>) -> bool {
                 warn!("condition references unknown status: {key}");
                 return false;
             };
+            if val == &StatusValue::Undefined {
+                return false;
+            }
             values.contains(val)
         }
         CondExpr::Not(inner) => !eval_cond(inner, snap),

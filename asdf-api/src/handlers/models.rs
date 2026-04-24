@@ -15,7 +15,7 @@ use asdf_core::operation::{CmpOp, CodeRef, CondExpr, EffectEntry, OperationDef};
 use asdf_core::status::{StatusType, StatusValue};
 use asdf_core::stream::{StreamType, StreamValue};
 
-use crate::generator::{self, extract_layout, LayoutMeta};
+use crate::generator::{self, LayoutMeta, extract_layout};
 use crate::state::AppState;
 
 // ---------------------------------------------------------------------------
@@ -841,12 +841,16 @@ pub async fn def_rename_stream(
     if new_name == key {
         let interp = state.interpreter.read().await;
         return match interp.definition(&name) {
-            Some(def) => {
-                (StatusCode::OK, Json(json!({"ok":true,"model":model_to_detail(def)}))).into_response()
-            }
-            None => {
-                (StatusCode::NOT_FOUND, Json(json!({"error":"model not found"}))).into_response()
-            }
+            Some(def) => (
+                StatusCode::OK,
+                Json(json!({"ok":true,"model":model_to_detail(def)})),
+            )
+                .into_response(),
+            None => (
+                StatusCode::NOT_FOUND,
+                Json(json!({"error":"model not found"})),
+            )
+                .into_response(),
         };
     }
     let mut interp = state.interpreter.write().await;
@@ -883,7 +887,10 @@ pub async fn def_rename_stream(
     if !owned_keys.is_empty() {
         // Record original index of the first owned status; all owned statuses are
         // consecutive so we can re-insert the group at the same position.
-        let insert_at = def.statuses.get_index_of(&owned_keys[0]).unwrap_or(def.statuses.len());
+        let insert_at = def
+            .statuses
+            .get_index_of(&owned_keys[0])
+            .unwrap_or(def.statuses.len());
         // Remove all owned entries and build renamed versions.
         let renamed: Vec<(String, asdf_core::model::StatusDecl)> = owned_keys
             .iter()
@@ -948,9 +955,10 @@ pub async fn def_rename_stream(
         .operations
         .iter()
         .filter(|(_, op)| {
-            op.inputs.iter().chain(op.outputs.iter()).any(|p| {
-                p.len() == 1 && p[0] == new_name
-            })
+            op.inputs
+                .iter()
+                .chain(op.outputs.iter())
+                .any(|p| p.len() == 1 && p[0] == new_name)
         })
         .map(|(k, op)| (k.clone(), op.clone()))
         .collect();
@@ -1077,8 +1085,7 @@ pub async fn def_delete_status(
             .retain(|e| !(e.target.len() == 1 && e.target[0] == key));
         op.on_failure
             .retain(|e| !(e.target.len() == 1 && e.target[0] == key));
-        op.status_outputs
-            .retain(|p| !(p.len() == 1 && p[0] == key));
+        op.status_outputs.retain(|p| !(p.len() == 1 && p[0] == key));
         if op
             .condition
             .as_ref()
@@ -1176,7 +1183,7 @@ fn body_to_operation(
 
     let condition = match &body.condition {
         None => existing.and_then(|e| e.condition.clone()), // field absent → keep existing
-        Some(None) => None,                                  // explicit null → clear
+        Some(None) => None,                                 // explicit null → clear
         Some(Some(v)) => json_to_cond(v),                   // value → parse
     };
 

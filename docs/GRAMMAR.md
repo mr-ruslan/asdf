@@ -59,13 +59,13 @@ String interpolation uses `{expr}` inside double-quoted strings.
 
 For brevity in effects and conditions on boolean statuses:
 
-| Shorthand | Equivalent |
+| Shorthand | Meaning |
 |---|---|
 | `1` | `true` |
 | `0` | `false` |
-| `?` | indefinite (uncertain outcome) |
+| `?` | **undefined** — the default when no initial value is given; also used in effects (`status -> ?`) to mean the operation resets the status to undefined |
 
-These are syntax sugar -- the parser expands them to their full forms.
+`1` and `0` are syntax sugar — the parser expands them to their full forms. `?` is a first-class status value: a status is `?` until a probe (`out: [&status]`) or a definite effect sets it to a real value.
 
 ### Comments
 
@@ -386,6 +386,12 @@ status system_healthy: enum(ok, degraded, critical) = ok
 status pipeline_state: PipelineState = idle     # using named enum type
 ```
 
+If no `= <default_value>` is provided, the status starts as `?` (undefined). A status remains undefined until a probe operation (`out: [&status]`) writes its first real value or a definite effect (`effect: { status -> value }`) sets it explicitly. While undefined:
+
+- All condition comparisons against it evaluate to `false` — `on(status == false)` does **not** fire, and `when: status == false` blocks an operation.
+- The goal monitor treats the status as not satisfying any constraint (goal violated), but operations gated on a specific value cannot run.
+- The planner waits for an external change (a probe setting the real value) before it can plan recovery.
+
 ### Relationship to Streams
 
 A status can optionally derive from a stream expression, creating a reactive status that updates automatically:
@@ -470,7 +476,7 @@ Status values the operation sets upon successful completion. Effects are what th
 
 ```asdf
 effect: {
-    sensor_online -> ?     # indefinite: might or might not restore
+    sensor_online -> ?     # reset to undefined: probe follows to re-determine real value
     system_healthy -> ok   # definite: will set to ok
     data_fresh -> 1        # definite: will set to true (shorthand)
 }
@@ -479,11 +485,11 @@ effect: {
 | Syntax | Meaning |
 |---|---|
 | `status -> value` | Definite: operation guarantees this status value on success |
-| `status -> ?` | Indefinite: operation may or may not achieve the transition |
+| `status -> ?` | Reset to undefined: the runtime sets the status to `?` after the operation runs; a probe must follow to re-determine the real value |
 | `status -> 1` | Shorthand for `-> true` |
 | `status -> 0` | Shorthand for `-> false` |
 
-The planner treats `?` effects as non-guaranteed and may plan fallback alternatives.
+After a `-> ?` effect, the status reverts to undefined. The planner inserts a probe stage (an operation with `out: [&status]`) automatically after any operation with a `-> ?` effect to re-measure the real value.
 
 ### Code References
 
@@ -1071,7 +1077,7 @@ string           = '"' , { any_char - '"' } , '"' ;
 status_decl      = "status" , identifier , ":" , status_type
                    , [ "=" , ( status_value | stream_expr ) ] ;
 status_type      = "Bool" | enum_type | identifier ;
-status_value     = literal | identifier ;
+status_value     = literal | identifier | "?" ;    (* ? = undefined *)
 
 (* --- Operations --- *)
 
@@ -1102,7 +1108,7 @@ union_type       = "<" , status_value , { "," , status_value } , ">" ;
 
 effect_set       = "{" , [ effect , { sep , effect } ] , "}" ;
 effect           = qualified_id , "->" , effect_value ;
-effect_value     = status_value | "?" ;              (* ? = indefinite *)
+effect_value     = status_value | "?" ;              (* ? = reset to undefined; requires probe to re-determine *)
 
 code_ref         = identifier , ":" , string          (* backend:"uri" *)
                  | identifier , "@" , identifier       (* preprocessed inline block *)

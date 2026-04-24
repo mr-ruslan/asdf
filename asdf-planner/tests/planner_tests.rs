@@ -96,6 +96,12 @@ fn op_with_cond_and_effect(
 }
 
 fn op_indefinite(name: &str, target: &str) -> Arc<OperationDef> {
+    // Indefinite effects prepend Undefined so that:
+    //   - runtime apply_effects sets status to Undefined (first value)
+    //   - planner still explores false/true branches
+    //   - has_indefinite detection (contains Undefined) fires → probe stage inserted
+    let mut vals = vec![StatusValue::Undefined];
+    vals.extend(StatusType::Bool.all_values());
     Arc::new(OperationDef {
         name: vec![name.into()],
         inputs: vec![],
@@ -104,7 +110,7 @@ fn op_indefinite(name: &str, target: &str) -> Arc<OperationDef> {
         condition: None,
         effects: vec![EffectEntry {
             target: vec![target.into()],
-            possible_values: StatusType::Bool.all_values(), // [false, true]
+            possible_values: vals,
         }],
         on_failure: vec![],
         code: None,
@@ -147,7 +153,11 @@ fn test_plan_one_op() {
     let planner = SmartPlanner::new();
     let state = snap(&[("monitor_up", StatusValue::Bool(false))]);
     let goal = eq_goal("monitor_up", StatusValue::Bool(true));
-    let ops = vec![op_with_effect("restart", "monitor_up", StatusValue::Bool(true))];
+    let ops = vec![op_with_effect(
+        "restart",
+        "monitor_up",
+        StatusValue::Bool(true),
+    )];
 
     let plan = planner.plan(state, &goal, &ops).unwrap();
     assert_eq!(plan.total_ops(), 1);
@@ -344,7 +354,11 @@ fn test_parallel_stage_grouping() {
         .expect("should find a plan");
 
     // Both ops have no resource conflict and no write conflict → same stage.
-    assert_eq!(plan.stages.len(), 1, "independent ops should be grouped into one stage");
+    assert_eq!(
+        plan.stages.len(),
+        1,
+        "independent ops should be grouped into one stage"
+    );
     assert_eq!(plan.total_ops(), 2);
 }
 
@@ -428,5 +442,9 @@ fn test_resource_conflict_splits_stages() {
         .expect("should find a plan");
 
     // GPU capacity = 1, each op uses 1 → they cannot share a stage.
-    assert_eq!(plan.stages.len(), 2, "GPU-conflicting ops must be in separate stages");
+    assert_eq!(
+        plan.stages.len(),
+        2,
+        "GPU-conflicting ops must be in separate stages"
+    );
 }

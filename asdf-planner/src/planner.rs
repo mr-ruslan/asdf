@@ -8,8 +8,8 @@
 //!
 //! See `docs/PLANNER.md` for the full algorithm description.
 
-use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use tracing::debug;
@@ -40,7 +40,9 @@ pub struct SmartPlanner {
 impl SmartPlanner {
     /// Create a planner with the default built-in plugin set.
     pub fn new() -> Self {
-        Self { plugins: PluginManager::new() }
+        Self {
+            plugins: PluginManager::new(),
+        }
     }
 
     /// Create a planner with a custom `PluginManager`.
@@ -104,7 +106,11 @@ impl PlannerInterface for SmartPlanner {
             // Goal check at pop time: the first pop of a state is via the
             // minimum-cost path, so this is the optimal solution.
             if snapshot_satisfies(&node.state, goal) {
-                debug!(steps = node.plan_ops.len(), cost = node.g, "planner: found plan");
+                debug!(
+                    steps = node.plan_ops.len(),
+                    cost = node.g,
+                    "planner: found plan"
+                );
                 return Some(build_plan(node.plan_ops, ops, &self.plugins));
             }
 
@@ -127,8 +133,7 @@ impl PlannerInterface for SmartPlanner {
                 // Expand every combination of possible values across this op's
                 // effects (same as former SimplePlanner, preserves completeness).
                 for choices in effect_value_combos(&op.effects) {
-                    let next_state =
-                        apply_effects_with_choices(&node.state, &op.effects, &choices);
+                    let next_state = apply_effects_with_choices(&node.state, &op.effects, &choices);
                     let g_next = node.g + op_cost;
 
                     // Push only if not yet finalized (visited at pop time).
@@ -240,11 +245,15 @@ fn build_plan(
     let mut current: Vec<Arc<OperationDef>> = Vec::new();
 
     for op in seq {
-        let has_indefinite = op.effects.iter().any(|e| e.possible_values.len() > 1);
+        let has_indefinite = op
+            .effects
+            .iter()
+            .any(|e| e.possible_values.contains(&StatusValue::Undefined));
 
-        let fits_in_current = !current.is_empty() && current.iter().all(|existing| {
-            can_coexist(existing, &op, plugins)
-        });
+        let fits_in_current = !current.is_empty()
+            && current
+                .iter()
+                .all(|existing| can_coexist(existing, &op, plugins));
 
         if fits_in_current {
             current.push(Arc::clone(&op));
@@ -252,7 +261,10 @@ fn build_plan(
             // Flush current stage before starting a new one.
             if !current.is_empty() {
                 let flushed = std::mem::take(&mut current);
-                stages.push(PlanStage { ops: flushed, is_probe: false });
+                stages.push(PlanStage {
+                    ops: flushed,
+                    is_probe: false,
+                });
             }
             current.push(Arc::clone(&op));
         }
@@ -260,15 +272,14 @@ fn build_plan(
         if has_indefinite {
             // Flush the indefinite-effect op into its own stage immediately.
             let flushed = std::mem::take(&mut current);
-            stages.push(PlanStage { ops: flushed, is_probe: false });
+            stages.push(PlanStage {
+                ops: flushed,
+                is_probe: false,
+            });
 
             // Collect probe ops: those with `status_outputs` targeting any
             // status that was affected by an indefinite effect.
-            let affected: HashSet<String> = op
-                .effects
-                .iter()
-                .map(|e| e.target.join("."))
-                .collect();
+            let affected: HashSet<String> = op.effects.iter().map(|e| e.target.join(".")).collect();
             let probes: Vec<Arc<OperationDef>> = all_ops
                 .iter()
                 .filter(|candidate| {
@@ -281,14 +292,20 @@ fn build_plan(
                 .collect();
 
             if !probes.is_empty() {
-                stages.push(PlanStage { ops: probes, is_probe: true });
+                stages.push(PlanStage {
+                    ops: probes,
+                    is_probe: true,
+                });
             }
         }
     }
 
     // Flush any remaining ops.
     if !current.is_empty() {
-        stages.push(PlanStage { ops: current, is_probe: false });
+        stages.push(PlanStage {
+            ops: current,
+            is_probe: false,
+        });
     }
 
     Plan { stages }

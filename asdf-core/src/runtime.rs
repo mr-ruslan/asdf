@@ -138,7 +138,10 @@ impl ModelInstance {
 
     /// Snapshot of all stream values (None means no value has been produced yet).
     pub fn stream_snapshot(&self) -> HashMap<String, Option<StreamValue>> {
-        let remap = self.stream_name_remap.read().unwrap_or_else(|e| e.into_inner());
+        let remap = self
+            .stream_name_remap
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
         self.def
             .streams
             .keys()

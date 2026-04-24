@@ -20,7 +20,9 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use clap::Parser;
 use tracing::{info, warn};
-use tracing_subscriber::{EnvFilter, Layer, filter::Targets, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{
+    EnvFilter, Layer, filter::Targets, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 // ── Log file writer ───────────────────────────────────────────────────────────
 
@@ -166,13 +168,16 @@ async fn main() -> anyhow::Result<()> {
         .with_target(false)
         .compact()
         .with_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("asdf_cli=info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("asdf_cli=info")),
         );
 
     // Server log: HTTP/WebSocket events from asdf_api.
-    let server_layer = cfg.log.server.file.as_deref().and_then(|p| {
-        match FileWriter::open(p) {
+    let server_layer = cfg
+        .log
+        .server
+        .file
+        .as_deref()
+        .and_then(|p| match FileWriter::open(p) {
             Ok(w) => {
                 let level = level_from_str(&cfg.log.server.level);
                 Some(
@@ -191,12 +196,15 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("WARN: cannot open server log: {e}");
                 None
             }
-        }
-    });
+        });
 
     // Executor log: session, registration, gRPC frames from asdf_executor.
-    let executor_layer = cfg.log.executor.file.as_deref().and_then(|p| {
-        match FileWriter::open(p) {
+    let executor_layer = cfg
+        .log
+        .executor
+        .file
+        .as_deref()
+        .and_then(|p| match FileWriter::open(p) {
             Ok(w) => {
                 let level = level_from_str(&cfg.log.executor.level);
                 Some(
@@ -204,21 +212,22 @@ async fn main() -> anyhow::Result<()> {
                         .with_target(true)
                         .with_ansi(false)
                         .with_writer(w)
-                        .with_filter(
-                            Targets::new().with_target("asdf_executor", level),
-                        ),
+                        .with_filter(Targets::new().with_target("asdf_executor", level)),
                 )
             }
             Err(e) => {
                 eprintln!("WARN: cannot open executor log: {e}");
                 None
             }
-        }
-    });
+        });
 
     // Runtime log: operation execution, planning from asdf_core + asdf_planner.
-    let runtime_layer = cfg.log.runtime.file.as_deref().and_then(|p| {
-        match FileWriter::open(p) {
+    let runtime_layer = cfg
+        .log
+        .runtime
+        .file
+        .as_deref()
+        .and_then(|p| match FileWriter::open(p) {
             Ok(w) => {
                 let level = level_from_str(&cfg.log.runtime.level);
                 Some(
@@ -237,8 +246,7 @@ async fn main() -> anyhow::Result<()> {
                 eprintln!("WARN: cannot open runtime log: {e}");
                 None
             }
-        }
-    });
+        });
 
     tracing_subscriber::registry()
         .with(console)
@@ -282,8 +290,9 @@ async fn main() -> anyhow::Result<()> {
     let executor = Arc::new(SharedExecutor::new(backend_executor));
 
     // 5. Create interpreter
-    let mut interpreter = Interpreter::with_executor(all_defs, Arc::new(SmartPlanner::new()), executor)
-        .context("failed to create interpreter")?;
+    let mut interpreter =
+        Interpreter::with_executor(all_defs, Arc::new(SmartPlanner::new()), executor)
+            .context("failed to create interpreter")?;
     for (model_name, path) in model_source_files {
         interpreter.set_source_file(&model_name, path);
     }

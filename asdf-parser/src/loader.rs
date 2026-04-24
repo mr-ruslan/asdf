@@ -314,12 +314,19 @@ fn build_operation(
                     let target_name = e.target.parts.join(".");
                     let possible_values = match &e.value {
                         EffectValue::Indefinite => {
-                            if let Some(ty) = status_types.get(&target_name) {
+                            // Prepend Undefined so that:
+                            //   - apply_effects (runtime) uses first() = Undefined, setting the
+                            //     status back to undefined and requiring a probe to re-determine it.
+                            //   - The planner still explores all_values() branches optimistically.
+                            let type_vals = if let Some(ty) = status_types.get(&target_name) {
                                 ty.all_values()
                             } else {
                                 warn!(target = %target_name, "unknown status type for indefinite effect — using Bool");
                                 StatusType::Bool.all_values()
-                            }
+                            };
+                            let mut vals = vec![StatusValue::Undefined];
+                            vals.extend(type_vals);
+                            vals
                         }
                         EffectValue::Value(v) => vec![build_status_value(v)],
                     };
