@@ -74,6 +74,8 @@ fn make_ctx(status: Arc<StatusState>) -> ProcessContext {
         output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
         phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
         stream_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
+        process_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
+        output_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
         cached_outputs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
         model_name: "test".to_owned(),
     }
@@ -180,6 +182,8 @@ fn test_process_stops_on_flag() {
             output_log: Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::new())),
             phase_tx: Arc::new(tokio::sync::watch::channel(ProcessPhase::Idle).0),
             stream_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
+            process_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
+            output_seq: Arc::new(tokio::sync::watch::channel(0u64).0),
             cached_outputs: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),
             model_name: "test".to_owned(),
         };

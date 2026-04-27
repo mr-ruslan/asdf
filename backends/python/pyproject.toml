@@ -1,7 +1,7 @@
 [project]
-name = "asdf-python-backend"
-version = "0.1.0"
-description = "Python execution backend for ASDF"
+name = "asdf-backend"
+version = "0.2.0"
+description = "Python and Bash execution backends for ASDF"
 requires-python = ">=3.11"
 dependencies = [
     "grpcio>=1.68",
@@ -9,8 +9,12 @@ dependencies = [
 ]
 
 [project.scripts]
-asdf-python-backend = "asdf_python_backend.__main__:main"
+asdf-python-backend = "asdf_backend.python.executor:main"
+asdf-bash-backend = "asdf_backend.bash.executor:main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

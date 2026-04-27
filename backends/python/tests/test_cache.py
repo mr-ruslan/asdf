@@ -2,7 +2,7 @@
 
 import pytest
 
-from asdf_python_backend.cache import ValueCache
+from asdf_backend.cache import ValueCache
 
 
 def test_store_and_retrieve():
@@ -30,7 +30,6 @@ def test_get_missing_returns_none():
 def test_eviction_at_max_size():
     cache = ValueCache(max_size=3)
     ids = [cache.store(i) for i in range(3)]
-    # Adding a fourth entry evicts the oldest (ids[0]).
     cache.store(99)
     assert not cache.contains(ids[0])
     assert cache.contains(ids[1])
@@ -42,11 +41,7 @@ def test_lru_updates_on_get():
     a = cache.store("a")
     b = cache.store("b")
     c = cache.store("c")
-
-    # Access 'a' so it becomes most-recently-used.
     cache.get(a)
-
-    # Adding a fourth entry should evict 'b' (now oldest).
     cache.store("d")
     assert cache.contains(a)
     assert not cache.contains(b)

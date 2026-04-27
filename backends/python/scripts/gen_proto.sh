@@ -4,7 +4,7 @@
 set -euo pipefail
 
 PROTO_DIR="$(cd "$(dirname "$0")/../../.." && pwd)/proto"
-OUT_DIR="$(cd "$(dirname "$0")/.." && pwd)/asdf_python_backend/proto"
+OUT_DIR="$(cd "$(dirname "$0")/.." && pwd)/asdf_backend/proto"
 
 python3 -m grpc_tools.protoc \
     -I "$PROTO_DIR" \

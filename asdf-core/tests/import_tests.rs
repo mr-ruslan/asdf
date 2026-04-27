@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use asdf_core::import::resolve_inheritance;
 use asdf_core::model::{ModelDef, StatusDecl, StreamDecl};
-use asdf_core::operation::{EffectEntry, OperationDef};
+use asdf_core::operation::EffectEntry;
 use asdf_core::status::{StatusType, StatusValue};
 use asdf_core::stream::StreamType;
 

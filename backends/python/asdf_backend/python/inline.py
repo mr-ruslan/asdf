@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from .exceptions import Abort
+from ..exceptions import Abort
 
 
 def compile_inline(code: str) -> "Callable[[dict[str, Any]], tuple[Any, str]]":

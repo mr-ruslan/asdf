@@ -1,34 +1,42 @@
-# ASDF Python Backend
+# ASDF Backend
 
-The Python backend executes inline and registered Python code for ASDF operations
-via a gRPC interface. It is designed to run as a sidecar process alongside the ASDF
-runtime.
+This package provides two execution backends for ASDF — **Python** and **Bash** — running as gRPC servers alongside the ASDF runtime.
 
 ## Setup
 
 ```bash
 cd backends/python
+
+# Without installing (development)
+PYTHONPATH=. python3 -m asdf_backend.python.executor   # Python backend, port 50051
+PYTHONPATH=. python3 -m asdf_backend.bash.executor     # Bash backend,   port 50052
+
+# After installing
 pip install -e .
-python -m asdf_python_backend        # starts on port 50051 by default
-python -m asdf_python_backend 50052  # custom port
+asdf-python-backend [--port 50051]
+asdf-bash-backend   [--port 50052]
 ```
 
-Configure the ASDF CLI to connect to it by adding to `asdf.toml`:
+Configure the ASDF CLI by adding to `asdf.toml`:
 
 ```toml
 [[backends]]
-url = "http://localhost:50051"
+url = "http://localhost:50051"   # Python
+
+[[backends]]
+url = "http://localhost:50052"   # Bash
 ```
 
 ---
 
-## Inline Code Convention
+## Python Backend
 
-Operations can embed Python code directly in `.asdf` files using the `python @ {:...:}`
-syntax. The backend compiles and executes these blocks on demand.
+Executes inline Python blocks and registered Python functions. Schemes: `python`, `py`.
 
-**Rule**: the **first non-empty line** of the inline block must be the argument-tuple
-signature. The remaining lines form the function body.
+### Inline Code Convention
+
+Operations embed Python code using the `python @ {:...:}` syntax. The **first non-empty
+line** must be the argument-tuple signature; the remaining lines form the function body.
 
 ```asdf
 operation poll_temperature {
@@ -49,7 +57,7 @@ operation print_temperature {
 }
 ```
 
-### Signature line
+#### Signature line
 
 | Signature | Meaning |
 |-----------|---------|
@@ -60,7 +68,7 @@ operation print_temperature {
 
 Argument names must match the stream names declared in `in: [...]`.
 
-### Return values
+#### Return values
 
 | Return | Behaviour |
 |--------|-----------|
@@ -68,41 +76,158 @@ Argument names must match the stream names declared in `in: [...]`.
 | `return {"out1": v1, "out2": v2}` | Named outputs |
 | *(no return / `return None`)* | No stream output |
 
-### Captured output
+#### Captured output
 
-Everything written to `sys.stdout` and `sys.stderr` is captured and forwarded to
-the ASDF runtime. The UI displays it in the **Output Log** panel.
+Everything written to `sys.stdout` and `sys.stderr` is captured and forwarded to the ASDF runtime.
 
----
+### Registered Functions
 
-## The `asdf` module
+For larger or reusable code, register Python functions in a module and reference by name:
 
-Inside inline code, an `asdf` stub module is automatically available. You can use it
-without any explicit import or with `from asdf import Abort`.
+```python
+# my_ops.py
+from asdf_backend import function
 
-### `Abort`
+@function
+def poll():
+    import random
+    return round(random.uniform(18.0, 35.0), 1)
+
+@function(name="my_ops.compute")
+def compute(x: int, y: int) -> dict:
+    return {"sum": x + y, "product": x * y}
+```
+
+```asdf
+operation poll_temperature {
+    out: [raw_temperature]
+    code: python: "poll"
+}
+```
+
+### Generator Functions (Streaming)
+
+Python functions that `yield` produce intermediate `ExecutionOutput(is_final=False)` messages.
+The `return` value produces the final `ExecutionOutput(is_final=True)`.
+
+```python
+from asdf_backend import function
+
+@function
+def count_up(n: int):
+    for i in range(n):
+        yield i          # → is_final=False
+    return n             # → is_final=True
+```
+
+### The `asdf` module
+
+Inside inline code an `asdf` stub is automatically available:
 
 ```python
 from asdf import Abort
 
-raise Abort("reason")
+raise Abort("sensor unreachable")
 ```
-
-Raising `Abort` signals to the ASDF runtime that this operation **cannot be completed
-on this execution path**. The runtime will:
-
-1. Apply the operation's `on_failure:` effects (if declared).
-2. Report the failure to the goal monitor / planner.
-3. The planner may select an alternative operation sequence.
-
-This is useful for conditional logic that depends on runtime state which is not
-representable as a static `when:` condition.
 
 ---
 
-## `on_failure` field
+## Bash Backend
 
-Operations can declare status effects that apply **only on failure** (including `Abort`):
+Executes inline bash blocks and external script files. Schemes: `bash`, `sh`.
+Each script runs in an unprivileged subprocess with a minimal, stripped-down environment.
+The server process itself must run as a non-root user.
+
+### Inline Code Convention
+
+Operations embed bash code using the `bash @ {:...:}` (or `sh @ {:...:}`) syntax.
+The **first non-empty line** must be the argument-tuple signature; the remaining lines
+form the script body.
+
+```asdf
+operation read_checksum {
+    in: [local_path]
+    out: [checksum]
+    code: bash @ {:
+        (LOCAL_PATH)
+        md5sum "$LOCAL_PATH" | awk '{print $1}'
+    :}
+}
+```
+
+#### Signature line
+
+| Signature | Meaning |
+|-----------|---------|
+| `()` | No inputs |
+| `(ARG)` | One input |
+| `(A, B)` | Two inputs |
+| `(A, B,)` | Two inputs (trailing comma OK) |
+
+Argument names are matched **case-insensitively** against `in: [...]` stream names and
+exported as environment variables. By convention use uppercase names (`LOCAL_PATH`, `DEST_IP`).
+
+#### Inputs
+
+| Python type | Bash env var value |
+|-------------|-------------------|
+| `str` | string as-is |
+| `int` / `float` | decimal representation |
+| `bool` | `1` or `0` |
+| `bytes` | UTF-8 decoded string |
+| `list` / `record` | JSON-encoded string |
+| `null` | empty string |
+
+#### Outputs
+
+| stdout | Result |
+|--------|--------|
+| JSON object `{"key": val, ...}` | Named outputs, one per key |
+| Any other text | `{"result": stdout.strip()}` |
+| Empty | No outputs |
+
+#### Abort
+
+Use the injected `asdf_abort` helper to signal a non-fatal abort:
+
+```bash
+(IP)
+ping -c1 -W2 "$IP" > /dev/null || asdf_abort "host unreachable"
+echo 1
+```
+
+Every inline and fragment script has `set -euo pipefail` enabled automatically.
+
+### Reference Scripts
+
+```asdf
+operation copy_to_server {
+    in: [src, dest_ip, dest_path]
+    code: bash: "scripts/copy_to_server.sh"
+}
+```
+
+All inputs are exported as uppercase env vars (`$SRC`, `$DEST_IP`, `$DEST_PATH`).
+
+### Safe Environment
+
+Every subprocess receives only:
+
+| Variable | Value |
+|----------|-------|
+| `PATH` | `/usr/local/bin:/usr/bin:/bin` |
+| `HOME` | inherited from server process |
+| `TMPDIR` | `/tmp` |
+| `LANG` / `LC_ALL` | `en_US.UTF-8` |
+
+Additional variables can be injected via `ExecutionRequest.env` (e.g. credentials).
+
+---
+
+## Abort and `on_failure`
+
+Both backends support the `Abort` signal. Operations can declare effects that apply
+only on failure:
 
 ```asdf
 operation try_quick_fix {
@@ -112,47 +237,35 @@ operation try_quick_fix {
     code: python @ {:
         ()
         from asdf import Abort
-        # ... attempt fix ...
         if not success:
             raise Abort("fix did not apply")
     :}
 }
 ```
 
----
+Raising `Abort` (Python) or calling `asdf_abort` (Bash) causes the runtime to:
 
-## Registered Functions
-
-For larger or reusable code, register Python functions in a separate module and
-reference them by URI:
-
-```python
-# my_ops.py
-from asdf_python_backend.registry import function
-
-@function("my_ops.poll")
-def poll():
-    import random
-    return round(random.uniform(18.0, 35.0), 1)
-```
-
-```asdf
-operation poll_temperature {
-    out: [raw_temperature]
-    code: python: "my_ops.poll"
-}
-```
+1. Apply the operation's `on_failure:` effects (if declared).
+2. Report the failure to the planner.
+3. The planner seeks an alternative operation sequence.
 
 ---
 
 ## Architecture
 
 ```
-asdf-cli  ──gRPC──▶  asdf_python_backend
-                         ├── server.py        gRPC servicer
-                         ├── inline.py        inline code compiler/runner
-                         ├── exceptions.py    Abort exception
-                         ├── registry.py      function registry
-                         ├── values.py        proto ↔ Python type conversion
-                         └── cache.py         value cache (avoids re-serialisation)
+asdf-cli  ──gRPC──▶  asdf_backend
+                         ├── server.py            generic gRPC servicer
+                         ├── executor.py          Executor ABC
+                         ├── values.py            proto ↔ Python type conversion
+                         ├── cache.py             LRU + named value caches
+                         ├── exceptions.py        Abort
+                         ├── proto/               gRPC stubs
+                         ├── python/
+                         │   ├── executor.py      PythonExecutor  (asdf-python-backend)
+                         │   ├── inline.py        inline code compiler/runner
+                         │   └── registry.py      @function decorator
+                         └── bash/
+                             ├── executor.py      BashExecutor  (asdf-bash-backend)
+                             └── runner.py        subprocess helpers
 ```

@@ -2,11 +2,10 @@
 
 import pytest
 
-import asdf_python_backend.registry as reg
+import asdf_backend.python.registry as reg
 
 
 def _fresh_registry():
-    """Clear the global registry between tests."""
     reg._registry.clear()
 
 

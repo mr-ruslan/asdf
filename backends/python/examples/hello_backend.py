@@ -12,7 +12,12 @@ import os
 # Allow running from the backends/python/ directory without installation.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from asdf_python_backend import function, serve
+from asdf_backend import function
+from asdf_backend.python.executor import PythonExecutor
+from asdf_backend.server import serve as _serve
+
+def serve(port: int = 50051) -> None:
+    _serve(PythonExecutor(), port=port)
 
 
 # ---------------------------------------------------------------------------

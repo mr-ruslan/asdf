@@ -2,8 +2,8 @@
 
 import pytest
 
-from asdf_python_backend.proto import executor_pb2 as pb
-from asdf_python_backend.values import to_proto, to_python
+from asdf_backend.proto import executor_pb2 as pb
+from asdf_backend.values import to_proto, to_python
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +79,6 @@ def test_nested_record_round_trip():
 
 
 def test_tuple_converts_as_list():
-    # Tuples are serialised as lists.
     result = to_python(to_proto((1, 2, 3)))
     assert result == [1, 2, 3]
 
@@ -111,7 +110,6 @@ def test_custom_value_data_is_non_empty():
 
 
 def test_null_value_from_empty_kind():
-    # A Value with no kind set should decode as None.
     v = pb.Value()
     assert to_python(v) is None
 
