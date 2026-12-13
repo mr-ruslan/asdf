@@ -286,13 +286,18 @@ fn fmt_effects(effects: &[EffectEntry], status_tys: &HashMap<String, StatusType>
         .iter()
         .map(|e| {
             let target = e.target.join(".");
-            // Determine if this is an indefinite effect (all possible values for the type).
+            // Determine if this is an indefinite effect (`-> ?`).
+            // The loader stores [Undefined, ...all_values()] for `-> ?`, so
+            // strip a leading Undefined before comparing against all_values().
             let is_indefinite = status_tys
                 .get(&target)
                 .map(|ty| {
                     let all = ty.all_values();
-                    all.len() == e.possible_values.len()
-                        && all.iter().all(|v| e.possible_values.contains(v))
+                    let vals: &[_] = match e.possible_values.as_slice() {
+                        [asdf_core::status::StatusValue::Undefined, rest @ ..] => rest,
+                        other => other,
+                    };
+                    all.len() == vals.len() && all.iter().all(|v| vals.contains(v))
                 })
                 .unwrap_or(false);
             if is_indefinite {

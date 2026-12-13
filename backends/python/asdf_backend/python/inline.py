@@ -63,9 +63,9 @@ def compile_inline(code: str) -> "Callable[[dict[str, Any]], tuple[Any, str]]":
 
     def _call(kwargs: dict[str, Any]) -> tuple[Any, str]:
         buf = io.StringIO()
-        call_kwargs = {k: v for k, v in kwargs.items() if k in arg_names}
+        call_args = list(kwargs.values())[: len(arg_names)]
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-            result = fn(**call_kwargs)
+            result = fn(*call_args)
         return result, buf.getvalue()
 
     return _call
@@ -143,11 +143,11 @@ def exec_inline(
 
     # --- Capture stdout/stderr ---
     buf = io.StringIO()
-    call_kwargs = {k: v for k, v in kwargs.items() if k in arg_names}
+    call_args = list(kwargs.values())[: len(arg_names)]
 
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         # Let Abort propagate; catch everything else for error reporting.
-        result = fn(**call_kwargs)
+        result = fn(*call_args)
 
     return result, buf.getvalue()
 

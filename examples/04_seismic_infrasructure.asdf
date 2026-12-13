@@ -1,0 +1,123 @@
+model seism_storage {
+    stream project_dir: String = "~/seism_storage_slinktool"  #@ui pos:800,29
+    stream repo_url: String = "*url*/seism_storage_slinktool.git"  #@ui pos:457,0
+    stream ip: String  #@ui pos:819,674
+
+    status slinktool_exist: Bool  #@ui pos:161,357
+    status project_exist: Bool  #@ui pos:359,356
+    status alive: Bool  #@ui pos:717,217
+    status reading: Bool  #@ui pos:941,354
+
+    operation check_slinktool {  #@ui pos:0,216
+        out: [&slinktool_exist]
+        code: sh @ {:
+            ()
+            if command -v slinktool &> /dev/null; then          
+                exit 1
+            fi
+        :}
+    }
+
+    operation build_slinktool {  #@ui pos:149,212
+        when: slinktool_exist == false
+        effect: { slinktool_exist -> true }
+        code: sh @ {:
+            ()
+            git clone https://github.com/EarthScope/slinktool.git /tmp/slinktool-src
+            cd /tmp/slinktool-src && make
+            ln -s slinktool /usr/bin/slinktool
+        :}
+    }
+
+    operation check_repo {  #@ui pos:315,106
+        in: [project_dir]
+        out: [&project_exist]
+        code: sh @ {:
+            (PROJECT_DIR)
+            if [ -d "$PROJECT_DIR" ]; then
+                exit 1
+        :}
+    }
+
+    operation setup_scripts {  #@ui pos:455,107
+        in: [project_dir, repo_url]
+        when: project_exist == false
+        effect: { project_exist -> true }
+        code: sh @ {:
+            (PROJECT_DIR, REPO_URL)
+            cd $(dirname $PROJECT_DIR)
+            git clone $REPO_URL
+        :}
+    }
+
+    operation start {  #@ui pos:837,536
+        in: [project_dir, ip]
+        when: project_exist == true and slinktool_exist == true and alive == true
+        effect: { reading -> true }
+        code: sh @ {:
+            (PROJECT_DIR, SEISMOGRAPH_IP)
+            cd $PROJECT_DIR
+            ./start.sh
+        :}
+    }
+
+    operation stop {  #@ui pos:1062,222
+        in: [project_dir]
+        when: project_exist == true
+        effect: { reading -> false }
+        code: sh @ {:
+            (PROJECT_DIR)
+            cd $PROJECT_DIR
+            ./stop.sh
+        :}
+    }
+
+    operation erase_old {  #@ui pos:359,530
+        in: [project_dir]
+        when: project_exist == true
+        code: sh @ {:
+            (PROJECT_DIR)
+            cd $PROJECT_DIR
+            ./erase_old.sh
+        :}
+    }
+
+    operation check_alive {  #@ui pos:618,528
+        in: [ip]
+        out: [&alive]
+        code: sh @ {:
+            (DEST_IP)
+            ping -c 1 $DEST_IP > /dev/null 2>&1 && exit 1 || exit 0;
+        :}
+    }
+
+    process cleaner {
+        loop {
+            run(erase_old)
+            delay(1h)
+        }
+    }
+
+    process pinger {
+        loop {
+            run(check_alive)
+            delay(1m)
+        }
+    }
+
+    process stopper {
+        on(alive == false) {
+            run(stop)
+        }
+    }
+
+    goal is_reading {
+        reading == true
+    }
+
+    task start {
+        run cleaner, pinger, stopper
+        want is_reading
+    }
+
+}

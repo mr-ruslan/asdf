@@ -1,0 +1,56 @@
+# Simple temperature monitor: polls every 5 seconds and prints each distinct reading.
+
+model temperature_monitor {
+    stream raw_temperature: Float?
+    stream int_temperature: Float?
+    stream new_temperature: Float? = int_temperature |> distinct()
+
+    operation poll_temperature {
+        out: [raw_temperature]
+        code: python @ {:
+            ()
+            import random
+            return round(random.uniform(18.0, 35.0), 1)
+        :}
+    }
+
+    operation print_temperature {
+        in: [new_temperature]
+        code: python @ {:
+            (temperature,)
+            print(f"Temperature: {temperature}°C")
+        :}
+    }
+
+    operation round_temperature {
+        in: [raw_temperature]
+        out: [int_temperature]
+        code: python @ {:
+            (temperature,)
+            return round(temperature)
+        :}
+    }
+
+    process poller {
+        loop {
+            run(poll_temperature)
+            delay(5s)
+        }
+    }
+
+    process rounder {
+        on(raw_temperature.ready == 1) {
+            run(round_temperature)
+        }
+    }
+
+    process printer {
+        on(new_temperature.ready == 1) {
+            run(print_temperature)
+        }
+    }
+
+    task main {
+        run poller, rounder, printer
+    }
+}
